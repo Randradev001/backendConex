@@ -19,7 +19,28 @@ const {
   updateSolicitud,
   getSolicitudDetalle,
 } = require("../src/modules/inspecciones/inspecciones.service");
-const { renderSolicitudPdf } = require("../src/modules/inspecciones/inspecciones.pdf");
+const { reportBannerText, reportRows, renderSolicitudPdf } = require("../src/modules/inspecciones/inspecciones.pdf");
+
+test("incluye el CSP 112117 en el banner de las hojas del PDF", () => {
+  assert.equal(
+    reportBannerText({ header: { companyName: "La Viña Ltda", tempCod: "2026-2027" } }),
+    "LA VIÑA LTDA · CSP 112117 · Temporada 2026-2027",
+  );
+});
+
+test("cuenta pallets distintos por folio en el resumen del PDF", () => {
+  const groups = reportRows({
+    details: [
+      { folio: "PAL-1", producerSagCode: "CSG-1", producerName: "Productor", boxes: 100 },
+      { folio: "PAL-1", producerSagCode: "CSG-1", producerName: "Productor", boxes: 80 },
+      { folio: "PAL-2", producerSagCode: "CSG-1", producerName: "Productor", boxes: 120 },
+    ],
+  });
+
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].pallets, 2);
+  assert.equal(groups[0].boxes, 300);
+});
 
 test("usa por defecto los últimos 60 días y permite el estado Todos", () => {
   const range = defaultRange(new Date("2026-10-01T12:00:00"));

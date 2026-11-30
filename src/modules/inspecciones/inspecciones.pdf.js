@@ -301,11 +301,16 @@ const printableRequestNumber = (data) => {
 };
 
 const reportCompany = (data) => clean(reportValue(data, "companyName")) || "CONEX";
+const reportCsp = (data) => clean(reportValue(data, "companyCsp")) || "112117";
+const reportBannerText = (data) => {
+  const season = clean(reportValue(data, "tempCod")) || "-";
+  return `${reportCompany(data).toUpperCase()} · CSP ${reportCsp(data)} · Temporada ${season}`;
+};
 
 const reportRows = (data, includeOrchard) => {
   const rows = data?.details || [];
   const groups = new Map();
-  rows.forEach((row) => {
+  rows.forEach((row, rowIndex) => {
     const key = [
       clean(valueOf(row, "producerSagCode", "producerCode")),
       clean(valueOf(row, "producerName")),
@@ -318,13 +323,16 @@ const reportRows = (data, includeOrchard) => {
       reservedSagPalletSample: valueOf(row, "reservedSagPalletSample", "reservedPalletSample", "palletSample", "psSolCaja", "PSSolCaja"),
       boxes: 0,
       pallets: 0,
+      palletFolios: new Set(),
       speciesName: valueOf(row, "speciesName"),
     };
     current.boxes += Number(valueOf(row, "boxes", "Sol3Cajas")) || 0;
-    current.pallets += 1;
+    const folio = clean(valueOf(row, "folio", "Sol2Folio"));
+    current.palletFolios.add(folio || `__detail_${rowIndex}`);
+    current.pallets = current.palletFolios.size;
     groups.set(key, current);
   });
-  return [...groups.values()];
+  return [...groups.values()].map(({ palletFolios, ...group }) => group);
 };
 
 const addFolioTotals = (rows) => {
@@ -405,11 +413,10 @@ const drawReportHeader = (document, data, subtitle) => {
   const pale = "#EAF5EE";
   const request = printableRequestNumber(data);
   const company = reportCompany(data);
-  const season = clean(reportValue(data, "tempCod")) || "-";
   const bannerTop = document.page.margins.top;
   const bannerHeight = 50;
   document.roundedRect(left, bannerTop, width, bannerHeight, 8).fill(green);
-  document.font("Helvetica-Bold").fontSize(6.5).fillColor("#CDEBD5").text(`${company.toUpperCase()} · Temporada ${season}`, left + 14, bannerTop + 8, {
+  document.font("Helvetica-Bold").fontSize(6.5).fillColor("#CDEBD5").text(reportBannerText(data), left + 14, bannerTop + 8, {
     width: width - 150,
     ellipsis: true,
   });
@@ -849,5 +856,7 @@ const renderSolicitudPdf = (data) =>
   });
 
 module.exports = {
+  reportBannerText,
+  reportRows,
   renderSolicitudPdf,
 };
