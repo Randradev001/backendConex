@@ -124,8 +124,13 @@ adicional para crear, modificar, eliminar o cambiar el estado.
   de empresa, proceso, productor, ubicación, horarios y lotes; detalle de
   `CAP001` con Envase, Categoría, Calibre, Cajas, `% Cajas` y Kilos; resumen
   con Ingresados, Exportación, Comercial, Desecho, Merma y `% Rendimiento`;
-  y consolidado por categoría con cajas y porcentaje. No reemplaza el comprobante
-  de alta ni el reporte operativo de cuadratura.
+  y consolidado por categoría con cajas y porcentaje. Al final agrega dos páginas
+  analíticas calculadas por el backend: barras de kilos por calibre con el porcentaje
+  de cajas, torta de cajas por calibre, línea de kilos ingresados versus exportación,
+  comercial, desecho y merma, indicador de rendimiento y tres conclusiones dinámicas
+  sobre calibres líderes, aprovechamiento comercial y pérdidas. Los gráficos se
+  generan también para procesos sin capturas, mostrando el estado sin datos. No
+  reemplaza el comprobante de alta ni el reporte operativo de cuadratura.
 
 ## Regla de saldo
 

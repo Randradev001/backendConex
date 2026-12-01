@@ -170,6 +170,14 @@ const writeProcessReportPdf = (doc, data) => {
     summary.set(key, current);
     return summary;
   }, new Map()).values());
+  const caliberSummary = Array.from(detail.reduce((summary, row) => {
+    const caliber = clean(row.Calibre) || '-';
+    const current = summary.get(caliber) || { caliber, boxes: 0, kilos: 0 };
+    current.boxes += Number(row.Cajas || 0);
+    current.kilos += Number(row.Kilos || 0);
+    summary.set(caliber, current);
+    return summary;
+  }, new Map()).values());
   let y = 38;
   const ensureSpace = (height, repeatHeader) => {
     if (y + height <= doc.page.height - 48) return;
@@ -293,6 +301,135 @@ const writeProcessReportPdf = (doc, data) => {
   doc.rect(left, y, width, 24).fill(pale);
   doc.font('Helvetica-Bold').fontSize(8.5).fillColor(ink).text('Total cajas', left + 6, y + 7, { width: width - 212, align: 'right' });
   doc.text(formatNumber(totalBoxes, 0), left + width - 200, y + 7, { width: 88, align: 'right' });
+
+  const drawAnalysisHeader = (title, subtitle) => {
+    doc.roundedRect(left, 38, width, 72, 7).fill(green);
+    doc.font('Helvetica-Bold').fontSize(18).fillColor('#FFFFFF').text(title, left + 20, 61, { width: width - 190, lineBreak: false });
+    doc.font('Helvetica').fontSize(9).fillColor('#D8F0E0').text(subtitle, left + 20, 88, { width: width - 180 });
+    doc.font('Helvetica-Bold').fontSize(10).fillColor('#FFFFFF').text(`PROCESO ${formatNumber(order.Ordpnum, 0)}`, left + width - 155, 68, { width: 130, align: 'right', lineBreak: false });
+  };
+  const drawNoData = (top) => {
+    doc.roundedRect(left, top, width, 65, 6).fill(pale);
+    doc.font('Helvetica').fontSize(10).fillColor(muted).text('No existen cajas capturadas para construir este gráfico.', left + 18, top + 25, { width: width - 36, align: 'center' });
+  };
+
+  doc.addPage();
+  drawAnalysisHeader('ANÁLISIS POR CALIBRE', 'Distribución automática de kilos y cajas capturadas');
+  doc.font('Helvetica-Bold').fontSize(13).fillColor(green).text('Kilos procesados por calibre', left, 142);
+  if (!caliberSummary.length) {
+    drawNoData(172);
+  } else {
+    const chartX = left + 32; const chartY = 182; const chartWidth = width - 46; const chartHeight = 220;
+    const maxKilos = Math.max(...caliberSummary.map((row) => row.kilos), 1);
+    const gap = 12; const barWidth = Math.min(48, (chartWidth - gap * (caliberSummary.length - 1)) / caliberSummary.length);
+    const usedWidth = caliberSummary.length * barWidth + (caliberSummary.length - 1) * gap;
+    const startX = chartX + Math.max(0, (chartWidth - usedWidth) / 2);
+    [0, 0.25, 0.5, 0.75, 1].forEach((part) => {
+      const lineY = chartY + chartHeight - chartHeight * part;
+      doc.moveTo(chartX, lineY).lineTo(chartX + chartWidth, lineY).lineWidth(0.5).stroke('#DCE5E0');
+      doc.font('Helvetica').fontSize(6.5).fillColor(muted).text(formatNumber(maxKilos * part, 0), left, lineY - 3, { width: 28, align: 'right' });
+    });
+    caliberSummary.forEach((row, index) => {
+      const x = startX + index * (barWidth + gap);
+      const height = (row.kilos / maxKilos) * (chartHeight - 35);
+      const top = chartY + chartHeight - height;
+      doc.rect(x, top, barWidth, height).fill('#2F8A56');
+      const percentage = totalBoxes > 0 ? (row.boxes / totalBoxes) * 100 : 0;
+      doc.font('Helvetica-Bold').fontSize(6.4).fillColor(ink).text(`${formatNumber(row.kilos, 1)} kg\n${formatNumber(percentage)}% cajas`, x - 7, Math.max(chartY - 2, top - 26), { width: barWidth + 14, align: 'center' });
+      doc.font('Helvetica').fontSize(7).fillColor(ink).text(row.caliber, x - 5, chartY + chartHeight + 8, { width: barWidth + 10, align: 'center', ellipsis: true });
+    });
+  }
+
+  doc.roundedRect(left, 460, width, 260, 7).fill(pale);
+  doc.font('Helvetica-Bold').fontSize(13).fillColor(green).text('Participación de cajas por calibre', left + 18, 480);
+  if (!caliberSummary.length) {
+    doc.font('Helvetica').fontSize(9).fillColor(muted).text('Sin datos para representar.', left + 18, 520);
+  } else {
+    const centerX = left + 150; const centerY = 600; const radius = 88;
+    const colors = ['#D8EFD9', '#B6DDB7', '#8DCD91', '#65BA70', '#42A85C', '#2F8A56', '#176B3A', '#0E542D', '#A7D9B0', '#5FAA75'];
+    let angle = -Math.PI / 2;
+    caliberSummary.forEach((row, index) => {
+      const slice = totalBoxes > 0 ? (row.boxes / totalBoxes) * Math.PI * 2 : 0;
+      const points = Math.max(4, Math.ceil(slice / (Math.PI / 24)));
+      doc.moveTo(centerX, centerY);
+      for (let point = 0; point <= points; point += 1) {
+        const current = angle + (slice * point) / points;
+        doc.lineTo(centerX + Math.cos(current) * radius, centerY + Math.sin(current) * radius);
+      }
+      doc.closePath().fill(colors[index % colors.length]);
+      angle += slice;
+    });
+    doc.circle(centerX, centerY, 42).fill('#FFFFFF');
+    doc.font('Helvetica-Bold').fontSize(16).fillColor(ink).text(formatNumber(totalBoxes, 0), centerX - 40, centerY - 10, { width: 80, align: 'center' });
+    doc.font('Helvetica').fontSize(7).fillColor(muted).text('cajas totales', centerX - 40, centerY + 10, { width: 80, align: 'center' });
+    caliberSummary.forEach((row, index) => {
+      const legendX = left + 285; const legendY = 515 + index * 21;
+      const percentage = totalBoxes > 0 ? (row.boxes / totalBoxes) * 100 : 0;
+      doc.rect(legendX, legendY + 2, 9, 9).fill(colors[index % colors.length]);
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor(ink).text(row.caliber, legendX + 15, legendY, { width: 55 });
+      doc.font('Helvetica').fontSize(7.2).fillColor(muted).text(`${formatNumber(row.boxes, 0)} cajas (${formatNumber(percentage)}%)`, legendX + 70, legendY, { width: 165 });
+    });
+  }
+
+  doc.addPage();
+  drawAnalysisHeader('BALANCE DEL PROCESO', 'Destino de kilos, rendimiento y conclusiones principales');
+  doc.font('Helvetica-Bold').fontSize(13).fillColor(green).text('Resumen del proceso: kilos ingresados y destinos', left, 142);
+  const wasteKilosChart = Number(order.OrdpDesecho || 0);
+  const shrinkageKilosChart = Number(order.OrdpTotKilos || 0) - Number(order.OrdpKilosExp || 0) - Number(order.OrdpKilosCom || 0) - wasteKilosChart;
+  const processSeries = [
+    ['Ingresados', Number(order.OrdpTotKilos || 0)],
+    ['Exportación', Number(order.OrdpKilosExp || 0)],
+    ['Comercial', Number(order.OrdpKilosCom || 0)],
+    ['Desecho', wasteKilosChart],
+    ['Merma', shrinkageKilosChart]
+  ];
+  const plotX = left + 52; const plotY = 182; const plotWidth = width - 78; const plotHeight = 205;
+  const maxProcess = Math.max(...processSeries.map((entry) => entry[1]), 1);
+  [0, 0.25, 0.5, 0.75, 1].forEach((part) => {
+    const lineY = plotY + plotHeight - plotHeight * part;
+    doc.moveTo(plotX, lineY).lineTo(plotX + plotWidth, lineY).lineWidth(0.5).stroke('#DCE5E0');
+    doc.font('Helvetica').fontSize(6.5).fillColor(muted).text(formatNumber(maxProcess * part, 0), left, lineY - 3, { width: 45, align: 'right' });
+  });
+  const points = processSeries.map((entry, index) => ({
+    x: plotX + (plotWidth * index) / (processSeries.length - 1),
+    y: plotY + plotHeight - (entry[1] / maxProcess) * (plotHeight - 18),
+    label: entry[0], value: entry[1]
+  }));
+  points.forEach((point, index) => {
+    if (index === 0) doc.moveTo(point.x, point.y); else doc.lineTo(point.x, point.y);
+  });
+  doc.lineWidth(2.5).stroke(green);
+  points.forEach((point, index) => {
+    doc.circle(point.x, point.y, 4.5).fill(green);
+    const valueY = index === 0 ? point.y + 8 : point.y - 18;
+    doc.font('Helvetica-Bold').fontSize(7.2).fillColor(ink).text(`${formatNumber(point.value)} kg`, point.x - 45, valueY, { width: 90, align: 'center' });
+    doc.font('Helvetica').fontSize(7.5).fillColor(ink).text(point.label, point.x - 45, plotY + plotHeight + 9, { width: 90, align: 'center' });
+  });
+
+  doc.roundedRect(left, 430, width, 58, 7).fill(green);
+  doc.font('Helvetica-Bold').fontSize(9).fillColor('#D8F0E0').text('RENDIMIENTO DE EXPORTACIÓN', left + 16, 446);
+  doc.font('Helvetica').fontSize(7.5).fillColor('#FFFFFF').text(`${formatNumber(order.OrdpKilosExp)} kg exportados de ${formatNumber(order.OrdpTotKilos)} kg ingresados`, left + 16, 463, { width: width - 180 });
+  doc.font('Helvetica-Bold').fontSize(21).fillColor('#FFFFFF').text(`${formatNumber(yieldPercentage, 2)}%`, left + width - 145, 447, { width: 125, align: 'right' });
+
+  const totalInput = Number(order.OrdpTotKilos || 0);
+  const topCalibers = [...caliberSummary].sort((a, b) => b.boxes - a.boxes).slice(0, 2);
+  const topBoxes = topCalibers.reduce((total, row) => total + row.boxes, 0);
+  const topKilos = topCalibers.reduce((total, row) => total + row.kilos, 0);
+  const commercialUse = Number(order.OrdpKilosExp || 0) + Number(order.OrdpKilosCom || 0);
+  const losses = wasteKilosChart + shrinkageKilosChart;
+  const conclusions = [
+    ['Calibres líderes', topCalibers.length ? `${topCalibers.map((row) => row.caliber).join(' y ')} concentran ${formatNumber(totalBoxes > 0 ? (topBoxes / totalBoxes) * 100 : 0)}% de las cajas y ${formatNumber(topKilos)} kg.` : 'No hay calibres registrados para este proceso.'],
+    ['Aprovechamiento comercial', `Exportación + comercial alcanzan ${formatNumber(totalInput > 0 ? (commercialUse / totalInput) * 100 : 0)}% del peso ingresado.`],
+    ['Pérdidas del proceso', `Desecho y merma suman ${formatNumber(losses)} kg, equivalentes al ${formatNumber(totalInput > 0 ? (losses / totalInput) * 100 : 0)}% del ingreso.`]
+  ];
+  conclusions.forEach(([title, body], index) => {
+    const cardY = 520 + index * 72;
+    doc.roundedRect(left, cardY, width, 60, 7).fill(pale);
+    doc.circle(left + 28, cardY + 30, 14).fill(green);
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#FFFFFF').text(String(index + 1), left + 20, cardY + 24, { width: 16, align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(10).fillColor(ink).text(title, left + 54, cardY + 13, { width: width - 72 });
+    doc.font('Helvetica').fontSize(8.2).fillColor(muted).text(body, left + 54, cardY + 33, { width: width - 72, ellipsis: true });
+  });
 
   const pages = doc.bufferedPageRange();
   for (let page = 0; page < pages.count; page += 1) {

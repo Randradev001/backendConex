@@ -12,7 +12,7 @@ const getAuthorizedMenu = async (pool, empCod, login) => {
         S.SistNombre,
         S.SistFAIcons,
         M.Modcod,
-        COALESCE(NULLIF(RTRIM(A.AsigDes),''),RTRIM(M.ModDes)) AS ModDes,
+        RTRIM(M.ModDes) AS ModDes,
         M.ModFAIcons,
         P.ProgCod,
         P.ProgDes,

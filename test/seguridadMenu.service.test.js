@@ -42,5 +42,7 @@ test('arma el menu desde ASIGSIST, ASIG y ASIGPROG directos del usuario', async 
   assert.match(statement, /INNER JOIN ASIG A/);
   assert.match(statement, /INNER JOIN ASIGPROG AP/);
   assert.match(statement, /P\.ProgTipo=1/);
+  assert.match(statement, /RTRIM\(M\.ModDes\) AS ModDes/);
+  assert.doesNotMatch(statement, /A\.AsigDes/);
   assert.doesNotMatch(statement, /URolesPorUser/);
 });

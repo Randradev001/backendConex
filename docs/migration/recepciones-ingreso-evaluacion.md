@@ -1,5 +1,9 @@
 # Evaluacion de impacto: ingreso de recepciones de fruta
 
+## Presentación del informe — 2026-12-01
+
+La lista incluye el porcentaje del último control de calidad vigente por lote cuando existe. El comprobante PDF muestra esa calidad en cada lote y agrega análisis de kilos brutos por lote, variedad y envase. La acción PDF de la pantalla abre una vista previa modal con descarga explícita. El informe general imprimible consulta todas las páginas que cumplen los filtros activos y presenta totales, tabla de lotes y los mismos tres gráficos agrupados desde los detalles de recepción.
+
 Fecha de revision: 2026-08-04
 
 Estado: ingreso manual implementado y verificado.

@@ -1,5 +1,16 @@
 # Estado vigente de la migracion CONEX
 
+## Informe de ingreso de recepciones — 2026-12-01
+
+La lista y el comprobante individual muestran calidad vigente por lote cuando existe. El comprobante agrega gráficos de kilos brutos por lote, variedad y envase; el PDF individual se previsualiza en modal. El informe general imprimible consolida todas las recepciones que cumplen los filtros activos con tabla y los mismos tres gráficos.
+
+## Menú de seguridad y descripción de módulos — 2026-11-30
+
+El menú autorizado obtiene la descripción del módulo desde `MODULOS.ModDes`.
+`ASIG` conserva solamente las claves de asignación vigentes y no requiere una
+columna física `AsigDes`; la consulta dejó de referenciarla para ser compatible
+con el esquema CONEX documentado y evitar el error SQL 207 durante el login.
+
 ## Despachos SAG: comuna y número impreso de inspección — 2026-11-27
 
 Al asociar un folio de inspección a un despacho de origen, `DESORIGEN2.Dor2ComP`
@@ -384,7 +395,9 @@ Estado operativo:
   cabecera y lotes de `ORDPROC/ORDPROC1`, ubicación del productor, detalle de
   `CAP001` con Envase, Categoría, Calibre, Cajas, `% Cajas` y Kilos; el resumen
   Ingresados, Exportación, Comercial, Desecho, Merma y `% Rendimiento`; y el
-  consolidado por categoría con cajas y porcentaje.
+  consolidado por categoría con cajas y porcentaje. El mismo PDF incorpora al
+  final gráficos dinámicos por calibre, balance de destinos, rendimiento y tres
+  conclusiones automáticas calculadas en Node desde los datos del proceso.
   Este documento no sustituye el PDF operativo de
   cuadratura ni el comprobante de creación.
 - `database/20260818_importar_usuarios_rut_real_login_2016.sql` importa desde

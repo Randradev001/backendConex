@@ -62,6 +62,7 @@ const pdf = run(async (req, res) => {
     doc.rect(doc.page.margins.left, y, 62, rowHeight - 6).fill(pale);
     doc.font('Helvetica-Bold').fontSize(8).fillColor(muted).text(`LOTE ${index + 1}`, doc.page.margins.left + 8, y + 10, { width: 46, align: 'center' });
     doc.font('Helvetica-Bold').fontSize(14).fillColor(green).text(number(item.Mov1Nlote, 0), doc.page.margins.left + 6, y + 27, { width: 50, align: 'center' });
+    if (item.qualityPercentage != null) doc.font('Helvetica-Bold').fontSize(7).fillColor(green).text(`CALIDAD ${number(item.qualityPercentage, 1)}%`, doc.page.margins.left + 280, y + 1, { width: 190, align: 'right' });
     const x = doc.page.margins.left + 74;
     labelValue('Cuartel', `${item.Mov1Cuar} · ${clean(item.CuarNom)}`, x, y + 9, 120);
     labelValue('Especie / variedad', `${clean(item.EspeNom)} / ${clean(item.VarNom)}`, x + 128, y + 9, 155);
@@ -82,6 +83,38 @@ const pdf = run(async (req, res) => {
   y += 66;
   doc.font('Helvetica-Bold').fontSize(8).fillColor(muted).text('OBSERVACIÓN', doc.page.margins.left, y);
   doc.font('Helvetica').fontSize(9).fillColor(ink).text(clean(header.MovObs) || 'Sin observaciones.', doc.page.margins.left, y + 13, { width });
+  doc.addPage();
+  const chartLeft = doc.page.margins.left;
+  doc.roundedRect(chartLeft, 38, width, 70, 6).fill(green);
+  doc.font('Helvetica-Bold').fontSize(18).fillColor('#FFFFFF').text('ANÁLISIS DE RECEPCIÓN', chartLeft + 18, 58);
+  doc.font('Helvetica').fontSize(9).text(`Guía ${header.MovNGuia} · ${details.length} lotes`, chartLeft + 18, 85);
+  const grouped = (field, label) => Array.from(details.reduce((map, item) => {
+    const name = clean(item[field]) || '-';
+    map.set(name, (map.get(name) || 0) + Number(item.Mov1KilB || 0));
+    return map;
+  }, new Map()), ([name, kilos]) => ({ name: `${label}${name}`, kilos }));
+  const charts = [
+    ['Kilos brutos por lote', details.map((item) => ({ name: `Lote ${number(item.Mov1Nlote, 0)}`, kilos: Number(item.Mov1KilB || 0) }))],
+    ['Kilos brutos por variedad', grouped('VarNom', '')],
+    ['Kilos brutos por envase', grouped('EnvNom', '')]
+  ];
+  let chartY = 138;
+  charts.forEach(([title, rows]) => {
+    if (chartY + 38 > doc.page.height - 48) { doc.addPage(); chartY = 48; }
+    doc.font('Helvetica-Bold').fontSize(12).fillColor(green).text(title, chartLeft, chartY);
+    chartY += 30;
+    const maxKilos = Math.max(...rows.map((item) => item.kilos), 1);
+    if (!rows.length) { doc.font('Helvetica').fontSize(8).fillColor(muted).text('Sin datos', chartLeft, chartY); chartY += 26; }
+    rows.forEach((item) => {
+      if (chartY + 24 > doc.page.height - 48) { doc.addPage(); chartY = 48; doc.font('Helvetica-Bold').fontSize(12).fillColor(green).text(`${title} (continuación)`, chartLeft, chartY); chartY += 30; }
+      doc.font('Helvetica').fontSize(8).fillColor(ink).text(item.name, chartLeft, chartY + 4, { width: 115, ellipsis: true });
+      doc.rect(chartLeft + 120, chartY, 270, 17).fill(pale);
+      doc.rect(chartLeft + 120, chartY, 270 * Math.max(0, item.kilos) / maxKilos, 17).fill('#2F8A56');
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(ink).text(`${number(item.kilos)} kg`, chartLeft + 400, chartY + 4, { width: 105, align: 'right' });
+      chartY += 27;
+    });
+    chartY += 25;
+  });
   const pages = doc.bufferedPageRange();
   for (let page = 0; page < pages.count; page += 1) {
     doc.switchToPage(page);

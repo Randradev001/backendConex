@@ -156,10 +156,15 @@ const list = async (empCod, input = {}) => {
     SELECT COUNT_BIG(*) total FROM #R;
     SELECT * INTO #Page FROM #R ORDER BY MovFecha DESC,MovNGuia DESC OFFSET @Offset ROWS FETCH NEXT @Limit ROWS ONLY;
     SELECT * FROM #Page ORDER BY MovFecha DESC,MovNGuia DESC;
-    SELECT p.TempCod,p.OriCod,p.MovTDoc,p.MovNGuia,RTRIM(p.MovProd) MovProd,d.Mov1Nlote
+    SELECT p.TempCod,p.OriCod,p.MovTDoc,p.MovNGuia,RTRIM(p.MovProd) MovProd,d.Mov1Nlote,
+      RTRIM(v.VarNom) varietyName,d.Mov1Var varietyCode,RTRIM(env.EnvNom) containerName,d.Mov1TEnv containerCode,d.Mov1KilB grossKilos,
+      quality.CalRecPorCalidad qualityPercentage
     FROM #Page p
     JOIN MOVFRUT1 d ON d.EmpCod=@EmpCod AND d.TempCod=p.TempCod AND d.OriCod=p.OriCod
       AND d.MovTDoc=p.MovTDoc AND d.MovNGuia=p.MovNGuia AND d.MovProd=p.MovProd
+    LEFT JOIN ESPECIES1 v ON v.EmpCod=d.EmpCod AND v.Especod=d.Mov1Espe AND v.VarCod=d.Mov1Var
+    LEFT JOIN ENVCAT env ON env.EmpCod=d.EmpCod AND env.EnvCod=d.Mov1TEnv
+    OUTER APPLY (SELECT TOP (1) c.CalRecPorCalidad FROM CALRECEP c WHERE c.EmpCod=d.EmpCod AND c.TempCod=d.TempCod AND c.OriCod=d.OriCod AND c.MovTDoc=d.MovTDoc AND c.MovNGuia=d.MovNGuia AND c.MovProd=d.MovProd AND c.Mov1Nlote=d.Mov1Nlote AND c.CalRecEstado<>'A' ORDER BY c.CalRecFecha DESC,c.CalRecHora DESC,c.CalRecId DESC) quality
     ORDER BY p.MovFecha DESC,p.MovNGuia DESC,d.Mov1Nlote;
 
     SELECT h.TempCod,h.OriCod,h.MovTDoc,h.MovNGuia,RTRIM(h.MovProd) MovProd,
@@ -193,7 +198,7 @@ const list = async (empCod, input = {}) => {
   (result.recordsets[2] || []).forEach((lot) => {
     const key = [text(lot.TempCod), lot.OriCod, lot.MovTDoc, lot.MovNGuia, text(lot.MovProd)].join('|');
     if (!lotsByReception.has(key)) lotsByReception.set(key, []);
-    lotsByReception.get(key).push(Number(lot.Mov1Nlote));
+    lotsByReception.get(key).push({ lot: Number(lot.Mov1Nlote), variety: text(lot.varietyName) || String(lot.varietyCode), container: text(lot.containerName) || String(lot.containerCode), grossKilos: Number(lot.grossKilos || 0), qualityPercentage: lot.qualityPercentage == null ? null : Number(lot.qualityPercentage) });
   });
   const rows = (result.recordsets[1] || []).map((row) => ({
     ...row,
@@ -360,7 +365,7 @@ const getOne = async (empCod, rawKey, transaction = null) => {
     WHERE h.EmpCod=@EmpCod AND h.TempCod=@TempCod AND h.OriCod=@OriCod AND h.MovTDoc=@MovTDoc AND h.MovNGuia=@MovNGuia AND h.MovProd=@MovProd AND h.TMcod=1 AND h.TMSCod=1 AND COALESCE(h.Movauto,0)=0;
     SELECT d.Mov1Nlote,d.Mov1Cuar,RTRIM(q.CuarNom) CuarNom,d.Mov1Espe,RTRIM(e.EspeNom) EspeNom,
       d.Mov1Var,RTRIM(v.VarNom) VarNom,d.Mov1TEnv,RTRIM(env.EnvNom) EnvNom,d.Mov1Condi,RTRIM(c.ConNom) ConNom,
-      d.Mov1NumE,d.Mov1Peso,d.Mov1Destare,d.Mov1KilB,d.Mov1KilN,
+      d.Mov1NumE,d.Mov1Peso,d.Mov1Destare,d.Mov1KilB,d.Mov1KilN,quality.CalRecPorCalidad qualityPercentage,
       CASE WHEN EXISTS(SELECT 1 FROM ORDPROC1 op WHERE op.EmpCod=d.EmpCod AND op.TempCod=d.TempCod AND op.Ordp1Nlote=d.Mov1Nlote) THEN 1 ELSE 0 END hasUsage
     FROM MOVFRUT1 d
     LEFT JOIN PRODUCTORES1 q ON q.EmpCod=d.EmpCod AND q.ProdCod=d.MovProd AND q.CuarCod=d.Mov1Cuar
@@ -368,6 +373,7 @@ const getOne = async (empCod, rawKey, transaction = null) => {
     LEFT JOIN ESPECIES1 v ON v.EmpCod=d.EmpCod AND v.Especod=d.Mov1Espe AND v.VarCod=d.Mov1Var
     LEFT JOIN ENVCAT env ON env.EmpCod=d.EmpCod AND env.EnvCod=d.Mov1TEnv
     LEFT JOIN CONDICION c ON c.ConCod=d.Mov1Condi
+    OUTER APPLY (SELECT TOP (1) qc.CalRecPorCalidad FROM CALRECEP qc WHERE qc.EmpCod=d.EmpCod AND qc.TempCod=d.TempCod AND qc.OriCod=d.OriCod AND qc.MovTDoc=d.MovTDoc AND qc.MovNGuia=d.MovNGuia AND qc.MovProd=d.MovProd AND qc.Mov1Nlote=d.Mov1Nlote AND qc.CalRecEstado<>'A' ORDER BY qc.CalRecFecha DESC,qc.CalRecHora DESC,qc.CalRecId DESC) quality
     WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.OriCod=@OriCod AND d.MovTDoc=@MovTDoc AND d.MovNGuia=@MovNGuia AND d.MovProd=@MovProd ORDER BY d.Mov1Nlote;
     SELECT EmpCod,RTRIM(EmpNom) EmpNom,RTRIM(EmpGiro) EmpGiro,RTRIM(Empdir) EmpDir,EmpRut,RTRIM(EmpDV) EmpDV
     FROM DEFEMP WHERE EmpCod=@EmpCod;
