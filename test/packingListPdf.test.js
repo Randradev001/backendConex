@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const ExcelJS = require('exceljs');
 const { buildPackingReport, renderPackingPdf } = require('../src/modules/packingList/packingList.pdf');
 const connector = require('../src/conectorMysql/conectorSqlServer');
 const history = [];
@@ -91,6 +92,23 @@ test('genera ambos PDFs y pagina un detalle extenso sin perder líneas', async (
   assert.ok((pdf.toString('latin1').match(/\/Type \/Page\b/g) || []).length > 2);
 });
 
+test('genera Excel detalle con la misma cabecera, líneas y totales de Packing01', async () => {
+  lines = [baseRow, { ...baseRow, folio: '0000000002', correlation: 2, boxes: 5 }];
+  const file = await service.getDetailExcel(1, 7);
+  assert.equal(file.filename, 'Packing01_7.xlsx');
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(file.buffer);
+  const sheet = workbook.getWorksheet('Packing01');
+  assert.equal(sheet.getCell('A1').value, 'CONEX');
+  assert.match(sheet.getCell('A3').value, /Packing N° 7.*Temporada 2026-2027.*Planilla N° 99/);
+  assert.deepEqual(sheet.getRow(14).values.slice(1), ['Folio', 'Fec. proc.', 'Cajas', 'Especie', 'Variedad', 'Envase', 'Categoría', 'Calibre', 'Productor']);
+  assert.equal(sheet.getCell('A15').value, '0000000001');
+  assert.equal(sheet.getCell('C15').value, 10);
+  assert.equal(sheet.getCell('C16').value, 5);
+  assert.equal(sheet.getCell('C17').value, 15);
+  assert.equal(sheet.getCell('C18').value, 15);
+});
+
 test('la ruta exige sesión y programa asignado, y usa la empresa de sesión para el PDF', async () => {
   const express = require('express');
   const security = require('../src/services/seguridad.service');
@@ -114,6 +132,12 @@ test('la ruta exige sesión y programa asignado, y usa la empresa de sesión par
     assert.match(response.headers.get('content-disposition'), /Packing02_7.pdf/);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.equal(Buffer.from(await response.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+    assert.equal(history.at(-1).inputs.EmpCod, 8);
+    const excelResponse = await fetch(`http://127.0.0.1:${server.address().port}/packing-list/packings/7/excel`, { headers: { Cookie: `${cookieName}=allowed` } });
+    assert.equal(excelResponse.status, 200);
+    assert.match(excelResponse.headers.get('content-type'), /spreadsheetml/);
+    assert.match(excelResponse.headers.get('content-disposition'), /Packing01_7.xlsx/);
+    assert.equal(Buffer.from(await excelResponse.arrayBuffer()).subarray(0, 2).toString(), 'PK');
     assert.equal(history.at(-1).inputs.EmpCod, 8);
   } finally {
     security.getSession = originalSession;

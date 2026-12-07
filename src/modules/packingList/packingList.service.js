@@ -2,6 +2,7 @@ const { getPool, sql } = require('../../conectorMysql/conectorSqlServer');
 const { nextCorrelative } = require('../../services/gxCorrelatives.service');
 const { parseRut } = require('../../services/seguridad.service');
 const { buildPackingReport, renderPackingPdf } = require('./packingList.pdf');
+const { renderPackingDetailExcel } = require('./packingList.excel');
 
 const permission = { sistema: 100, modulo: 2, programa: 13 };
 class PackingListError extends Error {
@@ -389,4 +390,9 @@ const getPdf = async (empCod, packNumI, report = 'packing01') => {
   return { buffer: await renderPackingPdf(data), filename: `${report === 'packing01' ? 'Packing01' : 'Packing02'}_${data.header.PackNumI}.pdf` };
 };
 
-module.exports = { permission, PackingListError, getFormData, list, sources, getDetail, create, update, getReportData, getPdf };
+const getDetailExcel = async (empCod, packNumI) => {
+  const data = await getReportData(empCod, packNumI, 'packing01');
+  return { buffer: await renderPackingDetailExcel(data), filename: `Packing01_${data.header.PackNumI}.xlsx` };
+};
+
+module.exports = { permission, PackingListError, getFormData, list, sources, getDetail, create, update, getReportData, getPdf, getDetailExcel };

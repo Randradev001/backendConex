@@ -24,5 +24,12 @@ router.get('/packings/:id/pdf', run(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.send(file.buffer);
 }));
+router.get('/packings/:id/excel', run(async (req, res) => {
+  const file = await service.getDetailExcel(req.context.empCod, req.params.id);
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.set('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.set('Cache-Control', 'no-store');
+  res.send(file.buffer);
+}));
 router.put('/packings/:id', run(async (req, res) => res.json(await service.update(req.context.empCod, req.params.id, req.body))));
 module.exports = router;

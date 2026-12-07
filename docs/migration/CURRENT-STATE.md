@@ -1,5 +1,13 @@
 # Estado vigente de la migracion CONEX
 
+## Consultas de existencias operacionales — 2026-12-07
+
+`InfoExp`, `ExisINS` y `ExisSAG` están disponibles como tres listados de solo lectura en `/consultas/cajas-procesadas`, `/consultas/cajas-inspeccionadas` y `/consultas/existencia-pallets`, protegidos respectivamente por `100/10/11`, `100/10/20` y `100/10/21`. Conservan empresa de sesión, temporada activa y reglas GX para folios procesados sin inspección, inspeccionados sin despacho y movimientos de existencia SAG. Cada pantalla tiene filtros automáticos con intervalos abiertos, indicadores, paginación de servidor, búsqueda y exportaciones XLSX/PDF completas del backend. El PDF se previsualiza en modal y se descarga explícitamente. El menú proviene de `PROGRAM` y `ASIG*`: la migración `database/20261207_consultas_existencias_menu.sql` guarda rutas web directas en `ProgNomGX` y no requiere opciones fijas en React. Evidencia: [consultas-existencias.md](consultas-existencias.md).
+
+## Packing List: Excel detalle — 2026-12-07
+
+El datalist de Packing List ofrece Excel detalle por fila para los tipos 1 a 3. El XLSX se genera en backend con la misma fuente y contenido de `Packing01`: cabecera, datos logísticos, líneas por folio, subtotales por especie y total general. La acción de tipo 4 permanece deshabilitada. Evidencia: [packing-list.md](packing-list.md).
+
 ## Informe de ingreso de recepciones — 2026-12-01
 
 La lista y el comprobante individual muestran calidad vigente por lote cuando existe. El comprobante agrega gráficos de kilos brutos por lote, variedad y envase; el PDF individual se previsualiza en modal. El informe general imprimible consolida todas las recepciones que cumplen los filtros activos con tabla y los mismos tres gráficos.
