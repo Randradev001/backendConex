@@ -6,7 +6,7 @@
 
 ## Packing List: Excel detalle — 2026-12-07
 
-El datalist de Packing List ofrece Excel detalle por fila para los tipos 1 a 3. El XLSX se genera en backend con la misma fuente y contenido de `Packing01`: cabecera, datos logísticos, líneas por folio, subtotales por especie y total general. La acción de tipo 4 permanece deshabilitada. Evidencia: [packing-list.md](packing-list.md).
+El datalist de Packing List ofrece Excel detalle por fila para los tipos 1 a 3. El XLSX se genera en backend con la misma fuente y contenido de `Packing01`: cabecera, datos logísticos y líneas de cajas ordenadas por pallet/folio. Cada folio queda separado por su fila `Total pallet` y el informe termina con el total general. La acción de tipo 4 permanece deshabilitada. Evidencia: [packing-list.md](packing-list.md).
 
 ## Informe de ingreso de recepciones — 2026-12-01
 

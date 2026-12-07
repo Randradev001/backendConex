@@ -92,8 +92,12 @@ test('genera ambos PDFs y pagina un detalle extenso sin perder líneas', async (
   assert.ok((pdf.toString('latin1').match(/\/Type \/Page\b/g) || []).length > 2);
 });
 
-test('genera Excel detalle con la misma cabecera, líneas y totales de Packing01', async () => {
-  lines = [baseRow, { ...baseRow, folio: '0000000002', correlation: 2, boxes: 5 }];
+test('genera Excel detalle ordenado por pallet y separa cada folio con su total', async () => {
+  lines = [
+    { ...baseRow, folio: '0000000002', correlation: 2, boxes: 5 },
+    { ...baseRow, folio: '0000000001', correlation: 2, caliber: '110', boxes: 3 },
+    baseRow
+  ];
   const file = await service.getDetailExcel(1, 7);
   assert.equal(file.filename, 'Packing01_7.xlsx');
   const workbook = new ExcelJS.Workbook();
@@ -104,9 +108,15 @@ test('genera Excel detalle con la misma cabecera, líneas y totales de Packing01
   assert.deepEqual(sheet.getRow(14).values.slice(1), ['Folio', 'Fec. proc.', 'Cajas', 'Especie', 'Variedad', 'Envase', 'Categoría', 'Calibre', 'Productor']);
   assert.equal(sheet.getCell('A15').value, '0000000001');
   assert.equal(sheet.getCell('C15').value, 10);
-  assert.equal(sheet.getCell('C16').value, 5);
-  assert.equal(sheet.getCell('C17').value, 15);
-  assert.equal(sheet.getCell('C18').value, 15);
+  assert.equal(sheet.getCell('A16').value, '0000000001');
+  assert.equal(sheet.getCell('C16').value, 3);
+  assert.equal(sheet.getCell('A17').value, 'Total pallet · Folio 0000000001');
+  assert.equal(sheet.getCell('C17').value, 13);
+  assert.equal(sheet.getCell('A18').value, '0000000002');
+  assert.equal(sheet.getCell('C18').value, 5);
+  assert.equal(sheet.getCell('A19').value, 'Total pallet · Folio 0000000002');
+  assert.equal(sheet.getCell('C19').value, 5);
+  assert.equal(sheet.getCell('C20').value, 18);
 });
 
 test('la ruta exige sesión y programa asignado, y usa la empresa de sesión para el PDF', async () => {

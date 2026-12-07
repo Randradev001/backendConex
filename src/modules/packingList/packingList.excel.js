@@ -6,6 +6,7 @@ const date = (value) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('/') : iso || '-';
 };
 const rut = (body, dv) => (body ? `${new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(Number(body))}-${clean(dv)}` : '-');
+const compare = (a, b) => clean(a).localeCompare(clean(b), 'es', { numeric: true });
 
 async function renderPackingDetailExcel(data) {
   const workbook = new ExcelJS.Workbook();
@@ -63,13 +64,27 @@ async function renderPackingDetailExcel(data) {
   sheet.getRow(headerRow).height = 22;
   sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow, column: headers.length } };
 
-  for (const species of data.groups) {
-    for (const row of species.rows) {
+  // En la operación cada folio identifica un pallet. El Excel prioriza esa
+  // lectura física y mantiene juntas todas sus cajas, incluso si hay más de
+  // una especie o calibre dentro del mismo folio.
+  const pallets = new Map();
+  data.groups.flatMap((species) => species.rows).forEach((row) => {
+    const folio = clean(row.folio);
+    if (!pallets.has(folio)) pallets.set(folio, { folio, rows: [], boxes: 0 });
+    const pallet = pallets.get(folio);
+    pallet.rows.push(row);
+    pallet.boxes += Number(row.boxes || 0);
+  });
+  const orderedPallets = [...pallets.values()].sort((a, b) => compare(a.folio, b.folio));
+  orderedPallets.forEach((pallet) => pallet.rows.sort((a, b) => compare(a.speciesCode, b.speciesCode) || compare(a.varietyCode, b.varietyCode) || compare(a.caliber, b.caliber) || Number(a.correlation || 0) - Number(b.correlation || 0)));
+
+  for (const pallet of orderedPallets) {
+    for (const row of pallet.rows) {
       const excelRow = sheet.addRow([row.folio, date(row.processDate), Number(row.boxes || 0), row.speciesName, row.varietyName, row.containerName, row.categoryName, row.caliber, row.producerName]);
       excelRow.alignment = { vertical: 'top', wrapText: true };
       excelRow.getCell(3).numFmt = '#,##0';
     }
-    const totalRow = sheet.addRow([`Total especie: ${species.name}`, '', Number(species.boxes || 0), '', '', '', '', '', `${species.pallets} pallets`]);
+    const totalRow = sheet.addRow([`Total pallet · Folio ${pallet.folio}`, '', pallet.boxes, '', '', '', '', '', '1 pallet']);
     sheet.mergeCells(totalRow.number, 1, totalRow.number, 2);
     totalRow.font = { bold: true, color: { argb: green } };
     totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: lightGreen } };

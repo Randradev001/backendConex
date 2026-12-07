@@ -4,7 +4,7 @@
 
 Cada fila del listado incorpora la acción **Excel detalle** junto al PDF detalle. El endpoint `GET /backendDocker/packing-list/packings/:id/excel` genera un XLSX real desde el mismo `getReportData(..., 'packing01')` usado por el PDF: empresa autenticada, temporada activa, cabecera completa, líneas por folio, subtotales por especie, cajas, pallets y total general. Los packing de clientes (`PackTipo=4`) mantienen la acción deshabilitada porque utilizan otro reporte.
 
-La hoja `Packing01` conserva la información visible del PDF detalle, encabezado congelado, autofiltro, formatos numéricos, orientación horizontal y nombre `Packing01_<número>.xlsx`. Se verificó con pruebas de contenido y con el packing 132 de la temporada activa local.
+La hoja `Packing01` conserva la información visible del PDF detalle, encabezado congelado, autofiltro, formatos numéricos, orientación horizontal y nombre `Packing01_<número>.xlsx`. Las cajas se ordenan por folio —cada folio representa un pallet—, todas las líneas del mismo pallet permanecen juntas y una fila `Total pallet` las separa del folio siguiente. Se verificó con pruebas de contenido y con el packing 132 de la temporada activa local.
 
 El editor sigue la transacción `PackList` del XPZ. En la columna izquierda
 quedan identificación, embarque, destino y transporte. La derecha reúne carga,
