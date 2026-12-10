@@ -122,7 +122,7 @@ const catalogos = {
     parentKey: ['EmpCod'],
     requiresEmpCod: true,
     primaryKey: ['EmpCod', 'EnvCod'],
-    columns: ['EmpCod', 'EnvCod', 'EnvNom', 'EnvPeso', 'EnvDestare', 'EnvPesoB', 'EnvUso', 'EnvnomC', 'EnvCMP', 'EnvNomExt', 'EnvSECod'],
+    columns: ['EmpCod', 'EnvCod', 'EnvNom', 'EnvPeso', 'EnvPesoSag', 'EnvDestare', 'EnvPesoB', 'EnvUso', 'EnvnomC', 'EnvCMP', 'EnvNomExt', 'EnvSECod'],
     orderBy: ['EnvCod'],
     searchColumns: ['EnvNom', 'EnvnomC', 'EnvNomExt'],
     fields: {
@@ -130,6 +130,7 @@ const catalogos = {
       EnvCod: { type: 'int', required: true, min: 1 },
       EnvNom: { type: 'text', length: 20, required: true },
       EnvPeso: { type: 'decimal', precision: 10, scale: 4, required: true, exclusiveMin: 0 },
+      EnvPesoSag: { type: 'decimal', precision: 10, scale: 4, exclusiveMin: 0 },
       EnvDestare: { type: 'decimal', precision: 10, scale: 4 },
       EnvPesoB: { type: 'decimal', precision: 10, scale: 4 },
       EnvUso: { type: 'int', required: true, min: 1, insertDefault: 1 },

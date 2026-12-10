@@ -93,13 +93,13 @@ Fecha: 2026-07-29
 - Menu visible: si
 - Clave: `EmpCod`, `EnvCod`
 - Listado: `EnvCod`, `EnvNom`, `EnvNomExt`
-- Formulario cabecera: `EmpCod`, `EmpNom`, `EnvCod`, `EnvNom`, `EnvNomExt`, `EnvnomC`, `EnvPeso`, `EnvDestare`, `EnvPesoB`, `EnvUso`, `EnvSECod`, `EnvCMP`, `EnvNMP`
+- Formulario cabecera: `EmpCod`, `EmpNom`, `EnvCod`, `EnvNom`, `EnvNomExt`, `EnvnomC`, `EnvPeso`, `EnvPesoSag`, `EnvDestare`, `EnvPesoB`, `EnvUso`, `EnvSECod`, `EnvCMP`, `EnvNMP`
 - Detalles en modal: `EnvCat1`
 - Niveles GX detectados: `Catcod*` + `CatNom` + `CatnomExt` + `CatNomC` + `CatSECod`
 - Procedimientos asociados: ninguno detectado
 - Campos referenciados GX: `EmpNom`. No se tratan como columnas fisicas faltantes.
 - Campos del inventario no encontrados con el mismo nombre en BD: `EnvNMP`
-- Nota: Categorias se mantienen dentro del modal de envase.
+- Nota: Categorias se mantienen dentro del modal de envase. `EnvPesoSag` se edita en la cabecera y conserva hasta cuatro decimales para los procesos SAG.
 
 ### Productores (Productores)
 

@@ -1065,6 +1065,8 @@ Todos usan el CRUD reutilizable de React y el controller declarativo de Node.
 Las pantallas ofrecen listar, visualizar, insertar, actualizar, eliminar,
 busqueda general y botones de exportacion. Los filtros especificos se agregan
 solo cuando existen en el WorkPanel GX8.
+El maestro de Envases permite consultar y modificar `EnvPesoSag` junto a
+`EnvPeso`; la API conserva su precision `decimal(10,4)` para los procesos SAG.
 
 ### Estado de autorizacion
 

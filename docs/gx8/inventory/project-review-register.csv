@@ -529,7 +529,7 @@
 "Transaction","DespCajS","Cajas_Leidas","Cajas_Leidas","","","","DISCOVERED",""
 "Transaction","Destinos","Maestros","Maestros","Mantiene destinos de exportacion y su equivalencia Multipuerto","CRUD_REACT_NODE","/maestros-gx/destinos","IMPLEMENTED","Programa GX8 100/1/11; DestNMP se recupera mediante migracion SQL aditiva."
 "Transaction","DestMP","Maestros","Maestros","","","","DISCOVERED",""
-"Transaction","EnvCat","Maestros","Maestros","","","","DISCOVERED",""
+"Transaction","EnvCat","Maestros","Maestros","Maestro de envases con categorias dependientes y pesos operacionales","CRUD_REACT_NODE","/maestros-gx/envases","IMPLEMENTED","La cabecera permite mantener EnvPeso y EnvPesoSag con precision decimal; las categorias ENVCAT1 permanecen como detalle del envase."
 "Transaction","EnvMP","Maestros","Maestros","","","","DISCOVERED",""
 "Transaction","Especies","Maestros","Maestros","","","","DISCOVERED",""
 "Transaction","ETIXCal","Orden_Proceso","Orden_Proceso","","","","DISCOVERED",""
