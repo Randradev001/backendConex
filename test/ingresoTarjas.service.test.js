@@ -86,10 +86,10 @@ const dependencies = ({
         };
       if (/FROM DESTINOS/.test(statement))
         return { recordset: destinationExists ? [{ DestCod: 228 }] : [] };
-      if (/SELECT TOP 1 EnvPeso,EnvDestare,EnvUso/.test(statement))
+      if (/COALESCE\(EnvPesoSag,EnvPeso\) EnvPesoSag/.test(statement))
         return {
           recordsets: [
-            [{ EnvPeso: 5, EnvDestare: 0.5, EnvUso: 1 }],
+            [{ EnvPesoSag: 2.5, EnvDestare: 0.5, EnvUso: 1 }],
             [{ Catcod: 1 }],
             [{ Calibre: "XL" }],
             [{ ProdCod: "P001" }],
@@ -200,13 +200,13 @@ test("consulta el folio con coincidencia parcial", async () => {
   assert.match(statement, /RTRIM\(h\.FPFolio\) COLLATE DATABASE_DEFAULT LIKE '%' \+ @Folio \+ '%'/);
 });
 
-test("guarda cabecera y detalle usando temporada activa y kilos calculados", async () => {
+test("guarda cabecera y detalle usando el peso SAG menos el destare", async () => {
   const deps = dependencies({ usedBoxes: 2 });
   const result = await createTarja(1, payload(5), deps.options);
   assert.equal(result.folio, "0000000073");
   assert.equal(result.tempCod, "2017-2018");
   assert.equal(result.totalBoxes, 5);
-  assert.equal(result.totalKilos, 22.5);
+  assert.equal(result.totalKilos, 10);
   assert.equal(deps.transaction.committed, true);
   const headerInsert = deps.statements.find(({ statement }) =>
     /INSERT FOLIOSPROC \(/.test(statement),
@@ -222,7 +222,7 @@ test("guarda cabecera y detalle usando temporada activa y kilos calculados", asy
   const detailInsert = deps.statements.find(({ statement }) =>
     /INSERT FOLIOSPROC1/.test(statement),
   );
-  assert.equal(detailInsert.values.Kilos, 22.5);
+  assert.equal(detailInsert.values.Kilos, 10);
   assert.equal(detailInsert.values.Lot, 394);
 });
 

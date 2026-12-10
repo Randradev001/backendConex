@@ -315,7 +315,7 @@
 "Procedure","TraeParametro","Maestros","Maestros","","","","DISCOVERED",""
 "Procedure","TraeParametro2","Maestros","Maestros","","","","DISCOVERED",""
 "Procedure","TraePeso","Ingresos","Ingresos","","","","DISCOVERED",""
-"Procedure","TraePesoSag","Ingreso_de_Folios","Ingreso_de_Folios","Obtiene EnvPesoSag y EnvDestare del envase","ABSORB_INTO_SERVICE","src/modules/ingresoTarjas/impVentana.service.js","IMPLEMENTED","Consulta ENVCAT con respaldo EnvPeso para etiquetas de Ventana de Impresión."
+"Procedure","TraePesoSag","Ingreso_de_Folios","Ingreso_de_Folios","Obtiene EnvPesoSag y EnvDestare del envase","ABSORB_INTO_SERVICE","src/modules/ingresoTarjas/ingresoTarjas.service.js; src/modules/ingresoTarjas/impVentana.service.js","IMPLEMENTED","Tarjas y etiquetas consultan EnvPesoSag con respaldo EnvPeso; FP2Kilos conserva la fórmula GX8 de cajas por peso menos destare."
 "Procedure","TraePesoB","Ingresos","Ingresos","","","","DISCOVERED",""
 "Procedure","TraePrecio","Factura","Factura","","","","DISCOVERED",""
 "Procedure","TraeSDP","Maestros","Maestros","","","","DISCOVERED",""

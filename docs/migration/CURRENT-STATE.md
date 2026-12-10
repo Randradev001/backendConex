@@ -479,6 +479,10 @@ El detalle de `FOLIOSPROC1.FP2Kilos` se persiste como `money` (en lugar de
 `smallmoney`) para evitar que cantidades válidas de cajas desborden el rango
 del peso calculado; el backend envía el parámetro con `sql.Money` y la
 migración es `database/20261001_ingreso_tarjas_fp2kilos_money_2016.sql`.
+El armado de tarjas conserva la fórmula GX8 `cajas * (peso - destare)`, pero
+el peso se resuelve desde `EnvPesoSag` con respaldo en `EnvPeso`: en el XPZ
+histórico existía un solo `EnvPeso`, mientras que el modelo vigente separa el
+peso SAG del peso operacional.
 El listado incorpora la pantalla `Cargar Folios`, que recibe el formato `.xlsx`
 legado de diez columnas con los mismos codigos internos de Ingreso de Tarjas, aplica un limite de 1 GB y
 procesa cada folio en una transaccion independiente. Folios existentes se

@@ -469,7 +469,7 @@ const getFormData = async (empCod, { poolProvider = getPool } = {}) => {
     SELECT TEtCod code,RTRIM(TEtDesc) name FROM TIPETI WHERE EmpCod=@EmpCod ORDER BY TEtCod;
     SELECT TAlCod code,RTRIM(TAlDesc) name FROM TIPALT WHERE EmpCod=@EmpCod ORDER BY TAlCod;
     SELECT TBPCod code,RTRIM(TBPDesc) name FROM TIPBPA WHERE EmpCod=@EmpCod ORDER BY TBPCod;
-    SELECT EnvCod code,RTRIM(EnvNom) name,EnvPeso weight,EnvDestare tare
+    SELECT EnvCod code,RTRIM(EnvNom) name,COALESCE(EnvPesoSag,EnvPeso) weight,EnvDestare tare
       FROM ENVCAT WHERE EmpCod=@EmpCod AND COALESCE(EnvUso,0)<>2 ORDER BY EnvNom;
     SELECT EnvCod containerCode,Catcod code,RTRIM(CatNom) name FROM ENVCAT1 WHERE EmpCod=@EmpCod ORDER BY EnvCod,Catcod;
     SELECT Especod speciesCode,CalCod code,RTRIM(Calibre) name FROM CALIBRES WHERE EmpCod=@EmpCod ORDER BY Especod,CalOrden,Calibre;
@@ -842,7 +842,8 @@ const saveTarja = async (
         .input("Species", sql.SmallInt, speciesCode)
         .input("Caliber", sql.Char(10), caliber)
         .input("Producer", sql.Char(6), producerCode).query(`
-          SELECT TOP 1 EnvPeso,EnvDestare,EnvUso FROM ENVCAT WHERE EmpCod=@EmpCod AND EnvCod=@EnvCod;
+          SELECT TOP 1 COALESCE(EnvPesoSag,EnvPeso) EnvPesoSag,EnvDestare,EnvUso
+          FROM ENVCAT WHERE EmpCod=@EmpCod AND EnvCod=@EnvCod;
           SELECT TOP 1 Catcod FROM ENVCAT1 WHERE EmpCod=@EmpCod AND EnvCod=@EnvCod AND Catcod=@CatCod;
           SELECT TOP 1 Calibre FROM CALIBRES WHERE EmpCod=@EmpCod AND Especod=@Species AND RTRIM(Calibre)=RTRIM(@Caliber);
           SELECT TOP 1 ProdCod FROM PRODUCTORES WHERE EmpCod=@EmpCod AND ProdCod=@Producer;
@@ -928,7 +929,7 @@ const saveTarja = async (
       const correlation = (correlations.get(lot) || 0) + 1;
       correlations.set(lot, correlation);
       const netWeight =
-        Number(container.EnvPeso || 0) - Number(container.EnvDestare || 0);
+        Number(container.EnvPesoSag || 0) - Number(container.EnvDestare || 0);
       if (netWeight < 0)
         throw new IngresoTarjasError(
           409,

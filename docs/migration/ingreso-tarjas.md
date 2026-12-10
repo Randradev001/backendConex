@@ -96,7 +96,7 @@ detalle propio para no reducir falsamente el saldo disponible.
   habilitados.
 - Los envases con `EnvUso=2` no se ofrecen y tambien se rechazan en Node.
 - Los kilos se calculan en Node como
-  `FP2Cajas * (ENVCAT.EnvPeso - ENVCAT.EnvDestare)` y `FP2Kilos` se persiste
+  `FP2Cajas * (COALESCE(ENVCAT.EnvPesoSag, ENVCAT.EnvPeso) - ENVCAT.EnvDestare)` y `FP2Kilos` se persiste
   como `money` para soportar el rango completo de kilos por detalle. La
   migración `database/20261001_ingreso_tarjas_fp2kilos_money_2016.sql` amplía
   la columna en bases existentes.
