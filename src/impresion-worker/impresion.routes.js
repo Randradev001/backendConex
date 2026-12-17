@@ -27,6 +27,9 @@ router.put('/impresoras/:id', printerWritePermission, controller.updatePrinter);
 router.delete('/impresoras/:id', printerWritePermission, controller.deletePrinter);
 router.post('/pruebas/etiqueta', labelPermission, controller.printLabelTest);
 router.post('/lineas/:machine/:line/simular', printerPrintPermission, controller.simulateLine);
+router.get('/masiva/catalogos', requirePermission(PRINTER_PERMISSION), controller.batchCatalogs);
+router.post('/masiva/vista-previa', requirePermission(PRINTER_PERMISSION), controller.batchPreview);
+router.post('/masiva/preparar-lote', requirePermission(PRINTER_PERMISSION), controller.prepareBatch);
 
 module.exports = router;
 module.exports.LABEL_PERMISSION = LABEL_PERMISSION;

@@ -170,3 +170,40 @@ se consume un correlativo adicional.
 - ESLint dirigido no pudo ejecutarse porque el backend no tiene una instalación
   ni configuración local de ESLint; `npx` obtuvo ESLint 10, que requiere
   `eslint.config.*`.
+
+## Impresión masiva por USB
+
+La acción **Impresión masiva** se abre desde **Impresoras por línea** con el
+programa `100/6/12`. La API usa la empresa de sesión para consultar el diseño
+vigente y los maestros de especie, variedad y calibre. El formulario solicita
+envase, categoría, productor, fecha de proceso y lote según los campos que usa
+la etiqueta. La preparación usa esos datos directamente. Cuando el diseño usa
+el código de caja, reserva un bloque de correlativos `ETILIN` bajo el mismo
+bloqueo de SQL Server que el worker. El código conserva los 23 dígitos GX8
+y usa cero en los segmentos de máquina, línea y operario.
+
+`POST /masiva/vista-previa` usa el mismo contexto de datos y devuelve el diseño
+con sus valores resueltos. React lo muestra debajo del formulario con el
+lienzo de etiquetas en modo de lectura. La vista previa se habilita con los
+datos de la etiqueta completos y usa un código de muestra, sin reservar
+correlativos ni contactar a la Zebra. El código de barras usa el anclaje por
+la base cuando el diseño indica `^FT`. [Guía ZPL de Zebra](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-ft.html).
+
+El navegador puede reutilizar la impresora USB configurada en la Ventana de
+Impresión de tarjas y guardar una selección propia. Prepara y envía hasta 25
+etiquetas y 256 KiB de ZPL por lote. Consulta el estado `~HS` antes de empezar
+y después de cada envío para esperar a que se libere la cola. Una
+desconexión tras iniciar el envío deja el lote sin confirmar. La pantalla se
+detiene y muestra el avance para conciliarlo con la impresora. El flujo es
+directo de Browser Print a USB. La preparación solo actualiza el correlativo.
+[Estado de impresora Zebra](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-hs.html).
+
+En la base local se comprobó con correlativos de prueba que LAVINA16 y
+POLCURA16 preparan 25 formatos por lote con datos ingresados en el formulario. Las
+pruebas automatizadas cubren códigos únicos, cantidad efectiva, rechazo de
+diseños vacíos, cambios de contexto y agotamiento del correlativo. En navegador
+con Zebra simulada se verificaron 1.000 etiquetas en 40 lotes consecutivos,
+la detención entre lotes y el estado de entrega incierta al fallar un envío.
+La vista previa de POLCURA16 se verificó en escritorio y móvil con los datos
+del formulario, incluida su actualización al seleccionar otra variedad.
+La prueba física por USB queda pendiente.

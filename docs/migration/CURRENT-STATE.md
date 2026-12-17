@@ -88,9 +88,22 @@ El catálogo local `CONEX` tenía `110/2/3` como `ProgTipo=0`; se corrigió a
 El menú de CONEX se arma desde las asignaciones directas completas del usuario
 en `ASIGSIST`, `ASIG` y `ASIGPROG`; no toma programas desde roles.
 
+## Impresión masiva por USB — 2026-12-17
+
+En **Impresoras por línea → Impresión masiva**, el operador selecciona una
+etiqueta vigente, la especie, la variedad, el calibre y la cantidad. El
+formulario pide directamente los datos adicionales que usa el diseño y muestra
+su vista previa al completarlos. También se puede abrir desde **Accesos
+directos → Post producción**. Las etiquetas con código de caja usan
+el correlativo `ETILIN` y los segmentos de máquina, línea y operario en cero. El
+navegador envía hasta 25 etiquetas por lote a la Zebra USB configurada con
+Browser Print y espera a que su cola quede libre. La pantalla muestra el
+avance y permite detener el envío entre lotes. Se usa el programa existente
+`100/6/12`. Ver [detalle](impresion-etiquetas-worker.md#impresión-masiva-por-usb).
+
 ## Etiquetas operacionales — 2026-11-24
 
-La fecha impresa se obtiene exclusivamente de `ORDPROC.OrdpFecha`, no de la
+En la impresión automática por línea, la fecha impresa se obtiene de `ORDPROC.OrdpFecha`, no de la
 recepción. El diseñador versionado permite volver al layout predeterminado
 recuperado del XPZ antes de guardar y ofrece un selector de datos dinámicos en
 los textos. `Township` se vincula a `PRODUCTORES.ProdComuna` del productor de la

@@ -15,6 +15,8 @@ migracion y no crea ni modifica datos de negocio.
   lineas.
 - Los atajos secundarios incluyen indicadores de calidad, Captura de cajas,
   Diseno de etiquetas, Impresoras por linea y Productores.
+- Post producción incluye el acceso directo **Impresión masiva** para usuarios
+  con el programa **Impresoras por línea** (`100/6/12`).
 - La cabecera muestra la fecha local, el usuario y la empresa activa.
 - La seccion `Todos tus accesos` completa la navegacion con hasta doce opciones
   adicionales autorizadas.

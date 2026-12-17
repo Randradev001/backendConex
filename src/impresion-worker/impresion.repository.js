@@ -159,7 +159,7 @@ const createImpresionRepository = ({ poolProvider = getPool, empCod = Number(pro
     });
   };
 
-  const nextBoxNumber = async (company) => {
+  const reserveBoxNumbers = async (company, quantity = 1, maxNumber = 9999999999) => {
     const pool = await poolProvider();
     const transaction = new sql.Transaction(pool);
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
@@ -167,22 +167,35 @@ const createImpresionRepository = ({ poolProvider = getPool, empCod = Number(pro
       const result = await new sql.Request(transaction)
         .input('EmpCod', sql.SmallInt, company)
         .input('GenCod', sql.Char(8), 'ETILIN')
+        .input('Quantity', sql.Int, quantity)
+        .input('MaxNumber', sql.Decimal(10, 0), maxNumber)
         .query(`
-          DECLARE @Next decimal(10,0);
-          SELECT @Next=ISNULL(GenCor10,0)+1 FROM dbo.GenCor WITH (UPDLOCK,HOLDLOCK)
+          DECLARE @Current decimal(10,0);
+          SELECT @Current=ISNULL(GenCor10,0) FROM dbo.GenCor WITH (UPDLOCK,HOLDLOCK)
           WHERE EmpCod=@EmpCod AND GenCod=@GenCod;
-          IF @Next IS NULL BEGIN
-            SET @Next=1;
-            INSERT dbo.GenCor(EmpCod,GenCod,GenCor10,GenCor5) VALUES(@EmpCod,@GenCod,@Next,0);
-          END ELSE UPDATE dbo.GenCor SET GenCor10=@Next WHERE EmpCod=@EmpCod AND GenCod=@GenCod;
-          SELECT @Next AS value;
+          IF ISNULL(@Current,0)+@Quantity > @MaxNumber BEGIN
+            SELECT CAST(NULL AS decimal(10,0)) AS value;
+            RETURN;
+          END;
+          IF @Current IS NULL
+            INSERT dbo.GenCor(EmpCod,GenCod,GenCor10,GenCor5) VALUES(@EmpCod,@GenCod,@Quantity,0);
+          ELSE
+            UPDATE dbo.GenCor SET GenCor10=@Current+@Quantity WHERE EmpCod=@EmpCod AND GenCod=@GenCod;
+          SELECT ISNULL(@Current,0)+1 AS value;
         `);
       await transaction.commit();
-      return Number(result.recordset[0].value);
+      const first = result.recordset[0].value;
+      return first == null ? null : Number(first);
     } catch (error) {
       await transaction.rollback();
       throw error;
     }
+  };
+
+  const nextBoxNumber = async (company) => {
+    const first = await reserveBoxNumbers(company);
+    if (first == null) throw new Error('Se agotó el correlativo ETILIN.');
+    return first;
   };
 
   const savePrepared = async (id, data) => {
@@ -223,7 +236,7 @@ const createImpresionRepository = ({ poolProvider = getPool, empCod = Number(pro
       .query('UPDATE dbo.OrdenImpresion SET OPLCProc=0,OPLCError=@Error,OPLCTomadaEn=NULL,OPLCWorker=NULL WHERE OPLCID=@Id AND OPLCProc=9;');
   };
 
-  return { claimNext, claimNextFolio, loadContext, nextBoxNumber, savePrepared, finish, markPrinted, finishFolio, markFolioPrinted, releasePending };
+  return { claimNext, claimNextFolio, loadContext, nextBoxNumber, reserveBoxNumbers, savePrepared, finish, markPrinted, finishFolio, markFolioPrinted, releasePending };
 };
 
 module.exports = { createImpresionRepository, PRINT_CONTEXT_SQL, mapPrintContext };

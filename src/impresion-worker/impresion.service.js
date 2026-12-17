@@ -45,7 +45,7 @@ const variableValues = (context, code) => ({
   calibre: trim(context.caliber),
   calibre_sin_ceros: trim(context.caliber).replace(/0/g, ''),
   codigo: code,
-  lote: trim(context.processNumber)
+  lote: trim(context.lot ?? context.processNumber)
 });
 
 const unresolvedVariables = (zpl) => [...new Set(
