@@ -110,6 +110,13 @@ bindAuthorizedMaster('/plagas-recepcion', {
   remove: MaestrosController.deletePlagaRecepcion
 }, 3);
 
+bindAuthorizedMaster('/danos-recepcion', {
+  list: MaestrosController.listDanosRecepcion,
+  insert: MaestrosController.insertDanoRecepcion,
+  update: MaestrosController.updateDanoRecepcion,
+  remove: MaestrosController.deleteDanoRecepcion
+}, 3);
+
 bindAuthorizedMaster('/colores-recepcion', {
   list: MaestrosController.listColoresRecepcion,
   insert: MaestrosController.insertColorRecepcion,

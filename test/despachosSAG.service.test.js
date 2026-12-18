@@ -4,6 +4,7 @@ const {
   DespachosSAGError,
   addFolioToDespacho,
   anularDespacho,
+  createDespacho,
   generateArchivoDes,
   buildMultipuertoFile,
   generateArchivoMultipuerto,
@@ -16,8 +17,10 @@ const {
   despachoTypeLabel,
   normalizeDespachoPayload,
   normalizeMultipuertoPayload,
+  previewPlanillaSAG,
   removeFolioFromDespacho,
   statusLabel,
+  updateDespacho,
 } = require("../src/modules/despachosSAG/despachosSAG.service");
 const { addFolioTotals, paginateDetailRows, renderDespachoPdf } = require("../src/modules/despachosSAG/despachosSAG.pdf");
 
@@ -127,14 +130,56 @@ test("normaliza la cabecera de DesOrigen sin aceptar la empresa desde la pantall
     dorPuertoD: 20,
     destCod: 701,
     dorObs1: "Despacho de prueba",
+    dorNumf: 999,
   });
   assert.equal(payload.dorTipPlani, 2);
   assert.equal(payload.dorFecha, "2026-10-06");
   assert.equal(payload.dorObs1, "Despacho de prueba");
   assert.equal("EmpCod" in payload, false);
+  assert.equal("dorNumf" in payload, false);
   assert.equal(despachoTypeLabel(1), "Origen");
   assert.equal(despachoTypeLabel(2), "Fumigación");
   assert.equal(despachoTypeLabel(3), "Muestreo");
+});
+
+test("alta y modificación SAG no aceptan N° Planilla y permiten modificar el finalizado", async () => {
+  const writes = [];
+  let currentStatus = 1;
+  const transaction = { async begin() {}, async commit() {}, async rollback() {} };
+  const detailPool = {
+    request: () => ({
+      input() { return this; },
+      async query(statement) {
+        if (/FROM TEMP01/.test(statement)) return { recordset: [{ tempCod: "2017-2018" }] };
+        return { recordsets: [[{ DORNum: 44, DorTipPlani: 1, DorEstado: 1, DORNumf: 18 }], [], [], []] };
+      },
+    }),
+  };
+  const requestFactory = () => ({
+    params: {},
+    input(name, _type, value) { this.params[name] = value; return this; },
+    async query(statement) {
+      if (/FROM TEMP01 WITH/.test(statement)) return { recordset: [{ tempCod: "2017-2018" }] };
+      if (/FROM PUERTOS WHERE PuCod=@Embark/.test(statement)) return { recordsets: [[{ isNational: 1 }], [], [], [], [], [], []] };
+      if (/SELECT TOP 1 DorEstado FROM DESORIGEN/.test(statement)) return { recordset: [{ DorEstado: currentStatus }] };
+      writes.push({ statement, params: { ...this.params } });
+      return { rowsAffected: [1] };
+    },
+  });
+  const options = { poolProvider: async () => detailPool, transactionFactory: () => transaction, requestFactory, nextNumber: async () => 44 };
+  const payload = { dorTipPlani: 1, dorFecha: "2026-10-07", dorPuertoE: 1, dorObs1: "Observación", dorNumf: 999 };
+  await createDespacho(1, "USER", payload, options);
+  await updateDespacho(1, "USER", 44, payload, options);
+  const insert = writes.find((call) => /INSERT INTO DESORIGEN/.test(call.statement));
+  const update = writes.find((call) => /UPDATE DESORIGEN SET DorFecha/.test(call.statement));
+  assert.match(insert.statement, /@DORNum,NULL,@DorFecha/);
+  assert.doesNotMatch(update.statement, /DORNumf/);
+  assert.equal("DORNumf" in insert.params, false);
+  assert.equal("DORNumf" in update.params, false);
+  currentStatus = 5;
+  await assert.rejects(() => updateDespacho(1, "USER", 44, payload, options), (error) => error.code === "DESPACHO_VOID");
+  currentStatus = 1;
+  await assert.rejects(() => updateDespacho(1, "USER", 44, { ...payload, dorTipPlani: 2 }, options), (error) => error.code === "DESPACHO_LOCKED");
 });
 
 test("lista solo despachos SAG de la temporada y devuelve totales paginados", async () => {
@@ -349,7 +394,7 @@ test("al agregar un folio guarda SolnumI y la descripción de la comuna, conserv
     async query(statement) {
       calls.push({ statement, params: this.params });
       if (/FROM TEMP01 WITH/.test(statement)) return { recordset: [{ tempCod: "2017-2018" }] };
-      if (/SELECT TOP 1 DorEstado FROM DESORIGEN/.test(statement)) return { recordset: [{ DorEstado: 0 }] };
+      if (/SELECT TOP 1 DorEstado FROM DESORIGEN/.test(statement)) return { recordset: [{ DorEstado: 1 }] };
       if (/SELECT TOP 1 s\.SolNum,i\.SolnumI/.test(statement)) return { recordset: [{ SolNum: 5, SolnumI: 123, Sol2Espe: 1, Sol2CajasDes: 10, Sol2KilosDes: 100 }] };
       if (/SELECT TOP 1 dor1Folio FROM DESORIGEN1/.test(statement)) return { recordset: [] };
       if (/SELECT TOP 1 RTRIM\(EspeNom\)/.test(statement)) return { recordset: [{ name: "Cerezas" }] };
@@ -387,7 +432,7 @@ test("al quitar un folio resuelve el SolNum interno desde el número impreso", a
     async query(statement) {
       calls.push({ statement, params: this.params });
       if (/FROM TEMP01 WITH/.test(statement)) return { recordset: [{ tempCod: "2017-2018" }] };
-      if (/SELECT TOP 1 DorEstado FROM DESORIGEN/.test(statement)) return { recordset: [{ DorEstado: 0 }] };
+      if (/SELECT TOP 1 DorEstado FROM DESORIGEN/.test(statement)) return { recordset: [{ DorEstado: 1 }] };
       if (/SELECT TOP 1 dor1Nsol FROM DESORIGEN1/.test(statement)) return { recordset: [{ dor1Nsol: 123 }] };
       if (/SELECT s\.SolNum\s+FROM SOLICITUDES2 s WITH/.test(statement)) return { recordset: [{ SolNum: 5 }] };
       return { recordset: [] };
@@ -517,6 +562,8 @@ test("mantiene todas las páginas del PDF en carta vertical", async () => {
 
 test("finaliza un despacho en proceso cuando cumple las validaciones", async () => {
   const statements = [];
+  const values = [];
+  const correlatives = [];
   const transaction = {
     async begin() {},
     async commit() {
@@ -527,7 +574,8 @@ test("finaliza un despacho en proceso cuando cumple las validaciones", async () 
     },
   };
   const requestFactory = () => ({
-    input() {
+    input(name, _type, value) {
+      if (name === "Planilla") values.push(value);
       return this;
     },
     async query(statement) {
@@ -548,13 +596,60 @@ test("finaliza un despacho en proceso cuando cumple las validaciones", async () 
     poolProvider: async () => ({}),
     transactionFactory: () => transaction,
     requestFactory,
+    expectedPlanillaNumber: 27,
+    nextNumber: async (options) => { correlatives.push(options); return 27; },
   });
-  assert.deepEqual(result, { dorNum: 44, status: 1, statusLabel: "Finalizado" });
+  assert.deepEqual(result, { dorNum: 44, planillaNumber: 27, status: 1, statusLabel: "Finalizado" });
   assert.equal(transaction.committed, true);
-  assert.ok(statements.some((statement) => /UPDATE DESORIGEN SET DorEstado=1/.test(statement)));
+  assert.deepEqual(values, [27]);
+  assert.deepEqual(correlatives, [{ transaction, empCod: 1, code: "DESPAORI", digits: 10 }]);
+  assert.ok(statements.some((statement) => /UPDATE DESORIGEN SET DorEstado=1,DORNumf=@Planilla/.test(statement)));
 });
 
-test("rechaza finalizar un despacho sin folios", async () => {
+test("consulta el mismo folio SAG al abrir repetidamente sin incrementar GenCor", async () => {
+  const calls = [];
+  const pool = {
+    request: () => ({
+      params: {},
+      input(name, _type, value) { this.params[name] = value; return this; },
+      async query(statement) {
+        calls.push({ statement, params: { ...this.params } });
+        if (/FROM TEMP01/.test(statement)) return { recordset: [{ tempCod: "2017-2018" }] };
+        return { recordsets: [[{ DorEstado: 0 }], [{ planillaNumber: 27 }]] };
+      },
+    }),
+  };
+  const options = { poolProvider: async () => pool };
+  assert.deepEqual(await previewPlanillaSAG(1, 44, options), { dorNum: 44, planillaNumber: 27 });
+  assert.deepEqual(await previewPlanillaSAG(1, 44, options), { dorNum: 44, planillaNumber: 27 });
+  assert.ok(calls.some((call) => /SELECT COALESCE\(\(SELECT GenCor10 FROM GenCor/.test(call.statement)));
+  assert.equal(calls.some((call) => /UPDATE|INSERT INTO GenCor/.test(call.statement)), false);
+  assert.ok(calls.some((call) => call.params.EmpCod === 1 && call.params.DORNum === 44));
+});
+
+test("no finaliza si el folio SAG consultado cambió antes de confirmar", async () => {
+  let updated = false;
+  const transaction = { async begin() {}, async commit() { this.committed = true; }, async rollback() { this.rolledBack = true; } };
+  const requestFactory = () => ({
+    input() { return this; },
+    async query(statement) {
+      if (/FROM TEMP01 WITH/.test(statement)) return { recordset: [{ tempCod: "2017-2018" }] };
+      if (/SELECT TOP 1 DorEstado,DorFecha/.test(statement)) return { recordsets: [[{ DorEstado: 0, DorFecha: "2026-10-07", DorPuertoE: 1, DorPuertoD: 2, DestCod: 3, DorObs1: "Observación" }], [{ folioCount: 1 }]] };
+      if (/UPDATE DESORIGEN SET DorEstado=1/.test(statement)) updated = true;
+      return { rowsAffected: [1] };
+    },
+  });
+  await assert.rejects(
+    () => finalizarDespacho(1, 44, 1, { poolProvider: async () => ({}), transactionFactory: () => transaction, requestFactory, expectedPlanillaNumber: 27, nextNumber: async () => 28 }),
+    (error) => error.code === "PLANILLA_SAG_CHANGED" && error.status === 409,
+  );
+  assert.equal(updated, false);
+  assert.equal(transaction.committed, undefined);
+  assert.equal(transaction.rolledBack, true);
+});
+
+test("no incrementa el folio SAG al intentar finalizar sin folios", async () => {
+  let allocated = false;
   const transaction = {
     async begin() {},
     async commit() {
@@ -582,9 +677,10 @@ test("rechaza finalizar un despacho sin folios", async () => {
     },
   });
   await assert.rejects(
-    () => finalizarDespacho(1, 44, 1, { poolProvider: async () => ({}), transactionFactory: () => transaction, requestFactory }),
+    () => finalizarDespacho(1, 44, 1, { poolProvider: async () => ({}), transactionFactory: () => transaction, requestFactory, expectedPlanillaNumber: 27, nextNumber: async () => { allocated = true; return 27; } }),
     (error) => error.code === "DESPACHO_WITHOUT_FOLIOS" && error.status === 409,
   );
   assert.equal(transaction.committed, undefined);
   assert.equal(transaction.rolledBack, true);
+  assert.equal(allocated, false);
 });

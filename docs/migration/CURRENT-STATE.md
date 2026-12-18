@@ -655,6 +655,15 @@ solo permite seleccionar filas disponibles.
 
 ## Repaletizajes
 
+El campo Autorizador usa búsqueda remota sobre `DESPAAUTO`, con
+`EmpCod` de sesión y `DAVig=1`. Admite código exacto, sugerencias y lupa
+paginada. El guardado revalida ese mismo contexto.
+
+El formulario lee el indicador de datos de exportadora de `DEFEMP.EmpTReg`.
+En bases que carecen de esa columna, la migración
+`database/20261218_defemp_emptreg_repaletizaje.sql` la agrega como `smallint NULL`.
+El formulario interpreta el valor nulo como 0.
+
 La primera entrega del WorkPanel GX8 `Repaletizajes` (`wrepaletizajes`) está
 disponible en `/procesos-sag/repaletizajes` y `/backendDocker/repaletizajes`,
 protegida por `100/20/2`. Consulta y opera sobre `REPALETIZAJE` y sus niveles
@@ -666,61 +675,13 @@ seleccionar una cabecera. `EmpCod` proviene exclusivamente de la sesión y la
 temporada se resuelve en Node.
 Desde el listado, `Agregar` abre Nuevo Repaletizaje dentro de un `Dialog`; la
 ruta directa `/procesos-sag/repaletizajes/nuevo` se conserva por compatibilidad.
-El selector de folios de la alta inicial excluye asociaciones persistidas en
-`REPALETIZAJE1` de cabeceras activas; los niveles de un repaletizaje anulado
-(`REPEstado=5`) se conservan para la visualización histórica, pero sus folios
-vuelven a estar disponibles. También excluye los folios ya seleccionados en
-el borrador; tras quitar y persistir un folio, la consulta de disponibilidad
-vuelve a mostrarlo. Al agregar sobre una cabecera en proceso, el flujo XPZ
-`RepAgregar` usa un folio de salida nuevo y consume cajas de `PS_SALREP01`;
-la API rechaza folios existentes o asociados y registra `PS_SALREP02` junto a
-`REPALETIZAJE1/2` con `REP0TipAct=1`.
-La interfaz valida el folio nuevo al salir del campo mediante
-`GET /new-folio-check/:folio` antes de permitir confirmar el modal.
-En el tab de folios, Altura y Base se presentan con las descripciones de
-`TIPALT` y `TIPBPA`, conservando sus códigos solo como claves de relación.
-Los nombres de variedad, productor, envase y categoría se resuelven desde sus
-tablas catálogo; las columnas `Sol3N*` documentadas en el inventario histórico
-no existen en el esquema físico desplegado.
-
-La segunda etapa agrega `Agregar`, `Visualizar`, `Modificar`, `Subir cajas`,
-`Bajar cajas`, `Eliminar/Anular`, `PDF`, `Finalizar` y `Archivo`. La cabecera
-se inserta solo en `Guardar`; las acciones de edición se restringen al estado
-`0`; `Subir cajas` replica el flujo GX `RepSubir`/`GRepSube1_1`, consulta un
-folio inspeccionado aprobado/no despachado aunque todavía no esté agregado,
-muestra el detalle del folio seleccionado y superpone filas de `PS_SALREP01`
-solo cuando sus atributos coinciden; cuando no hay detalle de origen puede
-mostrar filas del pool aunque sus atributos aún no existan en el folio,
-consolida filas repetidas por sus atributos y las relaciona como el subprograma `buscaCorr`,
-aumenta la reserva por correlativo y crea o actualiza su movimiento positivo.
-Cuando no existe una fila `PS_SALREP01` para la sesión, la grilla usa como
-respaldo el saldo `SOLICITUDES3.Sol3CajasDes` del folio para no mostrar cero
-cuando el selector ya informó cajas disponibles.
-`Bajar cajas` replica el
-flujo GX `RepBajar`/`GRepBaja2_2`, registra movimientos negativos solo sobre
-cajas previamente repaletizadas y valida sus límites. `Finalizar` actualiza las
-solicitudes de los folios de inspección dentro de una transacción; los folios
-nuevos de `RepAgregar` también crean sus filas `SOLICITUDES2/3` con los
-atributos capturados, igual que `FinRepa` del XPZ. `Eliminar/Anular` conserva la cabecera
-con estado `5`, libera las reservas temporales sin modificar las solicitudes
-(esas cantidades solo se aplican al finalizar) y mantiene sus filas de
-`REPALETIZAJE1/2` para visualizar los folios y detalles anulados. PDF
-queda en blanco y negro, carta vertical, siguiendo el orden
-de `RepaV2`; Archivo permite seleccionar carpeta desde el navegador. Al abrir
-`Bajar cajas`, la disponibilidad se ajusta con los movimientos
-pendientes de `PS_SALREP02` del repaletizaje actual, igual que el cálculo
-`Sol3CajasRep = PSRM_Cajas * -1` y `Sol3CajasDes -= Sol3CajasRep` del XPZ.
-Las pantallas `Subir cajas` y `Bajar cajas`
-conservan el listado al pasar del
-selector de folio al campo de cantidad; el listado solo se reinicia al cambiar
-o limpiar explícitamente el folio. Las
-mutaciones exigen el permiso base `100/20/2`, sin una comprobación adicional
-de `ProgOPCod` en `ASIGPROG1`; la autorización por acción `PVA` del XPZ no se
-usa en esta pantalla. El PDF conserva las casillas de Aprobado/Rechazado del
-layout GX8 y ubica Cajas que pierden Condición dentro del bloque de
-observaciones; PAIS se resuelve desde los nombres únicos de `DESTINOS.DestNom`,
-enlazados por el código `SOLICITUDES1.SolDest` asociado a los folios. Evidencia y reglas:
-[repaletizaje.md](repaletizaje.md).
+La primera acción de Rep01 crea la cabecera en proceso. Bajar reserva cajas de
+un folio inspeccionado, Subir las distribuye a otro folio y Agregar permite
+crear un folio de salida. Las tres operaciones comprueban la empresa, temporada
+y estado. Altura y Base dependen de `EmpTReg`. Finalizar aplica los movimientos
+a solicitudes y asigna el número definitivo. Anular revierte los movimientos
+ya aplicados y bloquea folios despachados. Detalle de folio, PDF y archivo SAG
+se describen en [la revisión del XPZ](repaletizaje.md).
 
 ## Fruta Comercial (2026-10-21)
 
@@ -770,9 +731,16 @@ El formulario limita en el navegador y valida nuevamente en backend los largos
 del XPZ: códigos de 4 dígitos, ubicaciones mediante el Combo Box con valores 1
 a 6, textos de 30 o 50 caracteres según el atributo y fecha de tratamiento
 seleccionable mediante `DateCalendar`, visible en formato `DD/MM/YYYY`.
-Finalizar solo está disponible para `DorEstado=0`; valida los campos obligatorios y
-la existencia de folios, cambia a `DorEstado=1` y bloquea posteriores cambios de
-cabecera y folios. PDF combina la cabecera y todos los detalles
+Finalizar solo está disponible para `DorEstado=0`; al abrir el diálogo se
+consulta `PTraeCor(EmpCod,'DESPAORI',DORNumf,0,1,0)` sin incrementar el
+contador. Al confirmar, el backend llama al equivalente de `Graba=1`, compara
+con el folio mostrado y actualiza `DORNumf` y `DorEstado=1` en la misma
+transacción. Un cambio concurrente revierte el incremento y refresca la vista.
+`N° Planilla SAG` es de solo lectura en el formulario; cabecera y folios se
+pueden modificar mientras `DorEstado<>5`. La migración
+`database/20261218_seed_despaori_correlative.sql` inicializa `DESPAORI`
+desde el máximo histórico de la base migrada.
+PDF combina la cabecera y todos los detalles
 de `DESORIGEN1/2` en el orden de los reportes GX `PlaniDSAG` y `DPlaniSAG`,
 en páginas tamaño Carta vertical. El anexo de detalle agrega una
 fila verde de totales por folio solo cuando el folio se repite, con subtotales
@@ -1233,7 +1201,12 @@ pantalla completa. La cabecera de recepcion es fija y el lote se modela como
 `field array` con danos, calibre, color, firmeza y observaciones. El maestro
 `MAdanos` fue creado por empresa y especie mediante
 `database/20260811_maestro_danos_recepcion.sql`; para cereza (`Especod=1`) se
-cargaron los 16 defectos iniciales. El guardado operacional usa `CALRECEP` y
+cargaron los 16 defectos iniciales. El maestro se mantiene desde la pestaña
+**Daños** de Editar Especies.
+La consulta y las operaciones de alta, modificación y eliminación usan la
+empresa de la sesión y el código de la especie. No se elimina un daño que ya
+esté registrado en `CALRECEPDANO`.
+El guardado operacional usa `CALRECEP` y
 los detalles normalizados `CALRECEPDANO`, `CALRECEPCALIBRE`,
 `CALRECEPCOLOR` y `CALRECEPPLAGA`, creados por
 `database/20260811_control_calidad_recepcion_operacional.sql`. La ruta

@@ -61,11 +61,23 @@ en el navegador y nunca se recibe una ruta desde el cliente.
 El listado conserva además las acciones de la pantalla unificada: Agregar,
 Visualizar, Modificar, Finalizar y Anular. Finalizar solo se muestra para
 `DorEstado=0`, valida fecha, puertos, destino, observaciones y al menos un
-folio, y cambia el despacho a `DorEstado=1`. Desde ese estado la cabecera y
-los folios quedan bloqueados; el archivo `.des` queda habilitado. La pantalla
-de mantenimiento reutiliza la
+folio, obtiene `DORNumf` con `DESPAORI` y cambia el despacho a `DorEstado=1`
+en una transacción. La cabecera y los folios
+se pueden modificar mientras `DorEstado<>5`; el número de planilla no se
+acepta desde el formulario ni cambia al modificar. El archivo `.des` queda
+habilitado. La pantalla de mantenimiento reutiliza la
 cabecera y sus dos niveles dentro de la misma transacción `DesOrigen`; no son
 maestros separados.
+
+Al abrir el diálogo se consulta el equivalente a
+`PTraeCor(EmpCod,'DESPAORI',DORNumf,0,1,0)`: se muestra `GenCor10+1` sin
+incrementar el contador. El botón Finalizar envía ese número esperado y el
+backend ejecuta `PTraeCor(...,0,1,1)` dentro de la misma transacción que
+actualiza `DORNumf` y `DorEstado`. Si otro despacho tomó el número, se revierte
+la transacción, se consulta el nuevo folio y se pide confirmar nuevamente.
+Cancelar no consume ningún folio. La migración
+`database/20261218_seed_despaori_correlative.sql` sincroniza una vez
+`GenCor10` con el mayor `DORNumf` histórico para la base migrada.
 
 En el listado, Agregar, Visualizar y Modificar abren la pantalla unificada
 `Despacho` dentro de un `Dialog` de pantalla completa, por lo que la grilla se
@@ -86,7 +98,9 @@ principal cambia según el modo a `Nuevo Despacho`, `Visualizar Despacho`,
 
 La cabecera respeta las reglas del XPZ: temporada activa de sesión, fecha por
 defecto, observaciones obligatorias, validación de puerto de embarque nacional,
-correlativo `DESORINT` y auditoría del usuario autenticado. Agentes,
+correlativo interno `DESORINT` y auditoría del usuario autenticado. `DORNumf`
+permanece vacío en el alta y se asigna al finalizar mediante `DESPAORI`, según
+la llamada GX8 a `PTraeCor` indicada para `CamEstDespa`. Agentes,
 consignatarios, exportadoras y despachadores se resuelven contra sus catálogos
 por empresa; `EmpCod` nunca proviene del formulario.
 El campo Puerto Embarque ofrece un filtro opcional **Solo nacionales**, basado
@@ -208,3 +222,8 @@ usuario.
 - Verificacion funcional controlada: listado, PDF y archivo contra SQL Server;
   el build frontend valida la ruta y el selector de carpeta con fallback de
   descarga queda implementado para una prueba E2E en Chrome/Edge.
+- En CONEX local, `GenCor10` de `DESPAORI` quedó en 100 tras corregir un
+  incremento causado por la apertura anterior. Dos consultas consecutivas
+  para el despacho 28 devolvieron 101 y conservaron el contador en 100.
+  Una finalización con número esperado distinto devolvió conflicto y revirtió
+  el incremento; el despacho permaneció `DorEstado=0` y `DORNumf=NULL`.

@@ -26,45 +26,6 @@ const raiseAttributeKey = (row) => [
   trim(row.caliber).toUpperCase()
 ].join('|');
 
-// The selector exposes the inspected folio balance from Sol3CajasDes. If a
-// PS_SALREP01 row is not present for the current session, keep that same
-// balance in the detail grid instead of showing a misleading zero.
-const sourceRaiseAvailableBoxes = (row) => Math.max(0, Number(
-  row.discountedBoxes ?? row.totalBoxes ?? row.originalBoxes ?? 0
-));
-
-const mergeRaisePoolAvailability = (details = [], poolRows = []) => {
-  const poolByAttributes = new Map();
-  for (const poolRow of poolRows) {
-    const key = raiseAttributeKey(poolRow);
-    const current = poolByAttributes.get(key) || { reservedBoxes: 0, occupiedBoxes: 0 };
-    current.reservedBoxes += Number(poolRow.reservedBoxes || 0);
-    current.occupiedBoxes += Number(poolRow.occupiedBoxes || 0);
-    poolByAttributes.set(key, current);
-  }
-  return details.map((row) => {
-    const poolTotals = poolByAttributes.get(raiseAttributeKey(row));
-    if (poolTotals) {
-      return { ...row, reservedBoxes: poolTotals.reservedBoxes, occupiedBoxes: poolTotals.occupiedBoxes };
-    }
-    const existingReserved = Number(row.reservedBoxes || 0);
-    const existingOccupied = Number(row.occupiedBoxes || 0);
-    if (existingReserved > 0 || existingOccupied > 0) {
-      return {
-        ...row,
-        availableBoxes: Math.max(0, existingReserved - existingOccupied)
-      };
-    }
-    const fallbackAvailable = sourceRaiseAvailableBoxes(row);
-    return {
-      ...row,
-      reservedBoxes: fallbackAvailable,
-      occupiedBoxes: 0,
-      availableBoxes: fallbackAvailable
-    };
-  });
-};
-
 const aggregateRaisePoolRows = (poolRows = []) => {
   const rowsByAttributes = new Map();
   for (const poolRow of poolRows) {
@@ -88,52 +49,20 @@ const aggregateRaisePoolRows = (poolRows = []) => {
 // mapped to the selected folio detail by attributes, or become a new
 // correlativo when that folio does not have the same detail yet.
 const buildRaiseDetails = (sourceDetails = [], poolRows = []) => {
-  if (!poolRows.length) return mergeRaisePoolAvailability(sourceDetails, poolRows);
   const aggregatedPoolRows = aggregateRaisePoolRows(poolRows);
-  // The selected folio is the identity of the grid. Do not replace its
-  // details with unrelated rows from the current repaletizaje pool; only
-  // overlay a PSR balance when the business attributes match.
-  if (sourceDetails.length) {
-    const poolByAttributes = new Map(aggregatedPoolRows.map((row) => [raiseAttributeKey(row), row]));
-    const mappedSourceDetails = sourceDetails.map((source) => {
-      const poolRow = poolByAttributes.get(raiseAttributeKey(source));
-      if (poolRow) {
-        const reservedBoxes = Number(poolRow.reservedBoxes || 0);
-        const occupiedBoxes = Number(poolRow.occupiedBoxes || 0);
-        return {
-          ...source,
-          reservedBoxes,
-          occupiedBoxes,
-          availableBoxes: Math.max(0, reservedBoxes - occupiedBoxes)
-        };
-      }
-      const fallbackAvailable = sourceRaiseAvailableBoxes(source);
-      return {
-        ...source,
-        reservedBoxes: fallbackAvailable,
-        occupiedBoxes: 0,
-        availableBoxes: fallbackAvailable
-      };
-    });
-    const detailsByCorr = new Map();
-    for (const detail of mappedSourceDetails) {
-      const corr = Number(detail.corr || 0);
-      if (!detailsByCorr.has(corr)) detailsByCorr.set(corr, detail);
-    }
-    return Array.from(detailsByCorr.values());
-  }
   const sourceByAttributes = new Map();
+  const usedCorr = new Set();
   for (const source of sourceDetails) {
     const key = raiseAttributeKey(source);
-    if (!sourceByAttributes.has(key)) sourceByAttributes.set(key, source);
+    if (!sourceByAttributes.has(key) && !usedCorr.has(Number(source.corr))) {
+      sourceByAttributes.set(key, source);
+      usedCorr.add(Number(source.corr));
+    }
   }
-  // buscaCorr starts Correl at zero and increments only when no source detail
-  // matches the pool row; preserve that XPZ sequence for new details.
-  let correl = 0;
-  const mappedDetails = aggregatedPoolRows.map((poolRow) => {
+  let correl = sourceDetails.reduce((max, row) => Math.max(max, Number(row.corr)), 0);
+  return aggregatedPoolRows.map((poolRow) => {
     const source = sourceByAttributes.get(raiseAttributeKey(poolRow));
     const corr = source ? Number(source.corr) : ++correl;
-    if (source) correl = corr;
     const reservedBoxes = Number(poolRow.reservedBoxes || 0);
     const occupiedBoxes = Number(poolRow.occupiedBoxes || 0);
     return {
@@ -157,19 +86,10 @@ const buildRaiseDetails = (sourceDetails = [], poolRows = []) => {
       discountedBoxes: Number(source?.discountedBoxes || 0),
       reservedBoxes,
       occupiedBoxes,
-      availableBoxes: Math.max(0, reservedBoxes - occupiedBoxes) || sourceRaiseAvailableBoxes(source || poolRow)
+      availableBoxes: Math.max(0, reservedBoxes - occupiedBoxes)
     };
   });
-  // REPALETIZAJE2 uses the correlativo as the detail identity.  A malformed
-  // legacy join can still map two pool rows to the same correlativo even when
-  // their raw attributes differ; never expose duplicate IDs to the grid or
-  // allow the same detail to be submitted twice.
-  const detailsByCorr = new Map();
-  for (const detail of mappedDetails) {
-    const corr = Number(detail.corr || 0);
-    if (!detailsByCorr.has(corr)) detailsByCorr.set(corr, detail);
-  }
-  return Array.from(detailsByCorr.values());
+
 };
 
 const localIsoDate = (date) => {
@@ -348,7 +268,7 @@ const normalizeNewFolioPayload = (payload = {}) => {
 const normalizeSavePayload = (payload = {}) => {
   const date = isoDate(payload.date, 'Fecha');
   const daCod = integer(payload.daCod, 'Autorizador', { min: 1, max: 32767 });
-  if (!Array.isArray(payload.folios) || !payload.folios.length) {
+  if (!Array.isArray(payload.folios) || (!payload.folios.length && payload.mode !== 'start')) {
     throw new RepaletizajeError(400, 'VALIDATION_ERROR', 'Debe seleccionar al menos un folio.');
   }
   const folios = payload.folios.map(normalizeFolio);
@@ -418,14 +338,12 @@ const editorData = async (empCod) => {
     .input('EmpCod', sql.SmallInt, empCod)
     .input('TempCod', sql.Char(9), tempCod)
     .query(`
-      SELECT DACod code,RTRIM(DANombre) name
-      FROM DESPAAUTO WHERE EmpCod=@EmpCod AND ISNULL(DAVig,0)=1 ORDER BY DANombre,DACod;
       SELECT TAlCod code,RTRIM(TAlDesc) name FROM TIPALT WHERE EmpCod=@EmpCod ORDER BY TAlCod;
       SELECT TBPCod code,RTRIM(TBPDesc) name FROM TIPBPA WHERE EmpCod=@EmpCod ORDER BY TBPCod;
       SELECT TOP 1 RTRIM(EmpNom) companyName,ISNULL(EmpTReg,0) exportData FROM DEFEMP WHERE EmpCod=@EmpCod;
       SELECT s.SolNum solNum,COALESCE(h.SolnumI,s.SolNum) requestNumber,RTRIM(s.Sol2Folio) folio,
         s.Sol2Espe speciesCode,RTRIM(e.EspeNom) speciesName,s.Sol2CAlt heightCode,s.Sol2CBase baseCode,
-        SUM(ISNULL(d.Sol3CajasDes,0)-ISNULL(d.Sol3CajasRep,0)) availableBoxes
+        SUM(ISNULL(d.Sol3CajasDes,0)) availableBoxes
       FROM SOLICITUDES2 s
       JOIN SOLICITUDES1 h ON h.EmpCod=s.EmpCod AND h.TempCod=s.TempCod AND h.SolNum=s.SolNum
       LEFT JOIN ESPECIES e ON e.EmpCod=s.EmpCod AND e.Especod=s.Sol2Espe
@@ -439,7 +357,7 @@ const editorData = async (empCod) => {
             AND ISNULL(rh.REPEstado,0)<>5
         )
       GROUP BY s.SolNum,h.SolnumI,s.Sol2Folio,s.Sol2Espe,e.EspeNom,s.Sol2CAlt,s.Sol2CBase
-      HAVING SUM(ISNULL(d.Sol3CajasDes,0)-ISNULL(d.Sol3CajasRep,0))>0
+      HAVING SUM(ISNULL(d.Sol3CajasDes,0))>0
       ORDER BY s.SolNum DESC,s.Sol2Folio;
 
       -- RepSubir in GX8 searches the inspected folio independently from the
@@ -455,32 +373,51 @@ const editorData = async (empCod) => {
       JOIN SOLICITUDES3 d ON d.EmpCod=s.EmpCod AND d.TempCod=s.TempCod AND d.SolNum=s.SolNum AND d.Sol2Folio=s.Sol2Folio
       WHERE s.EmpCod=@EmpCod AND s.TempCod=@TempCod AND ISNULL(h.SolEstado,0)=1 AND ISNULL(s.Sol2Dispo,0)=0
       GROUP BY s.SolNum,h.SolnumI,s.Sol2Folio,s.Sol2Espe,e.EspeNom,s.Sol2CAlt,s.Sol2CBase
-      HAVING SUM(ISNULL(d.Sol3CajasDes,0))>0
       ORDER BY s.SolNum DESC,s.Sol2Folio;
 
-      SELECT s.SolNum solNum,COALESCE(h.SolnumI,s.SolNum) requestNumber,RTRIM(s.Sol2Folio) folio,
-        s.Sol2Espe speciesCode,RTRIM(e.EspeNom) speciesName,s.Sol2CAlt heightCode,s.Sol2CBase baseCode,
-        SUM(ISNULL(d.Sol3CajasRep,0)) repalletizedBoxes
-      FROM SOLICITUDES2 s
-      JOIN SOLICITUDES1 h ON h.EmpCod=s.EmpCod AND h.TempCod=s.TempCod AND h.SolNum=s.SolNum
-      LEFT JOIN ESPECIES e ON e.EmpCod=s.EmpCod AND e.Especod=s.Sol2Espe
-      JOIN SOLICITUDES3 d ON d.EmpCod=s.EmpCod AND d.TempCod=s.TempCod AND d.SolNum=s.SolNum AND d.Sol2Folio=s.Sol2Folio
-      WHERE s.EmpCod=@EmpCod AND s.TempCod=@TempCod AND ISNULL(h.SolEstado,0)=1 AND ISNULL(s.Sol2Dispo,0)=0
-      GROUP BY s.SolNum,h.SolnumI,s.Sol2Folio,s.Sol2Espe,e.EspeNom,s.Sol2CAlt,s.Sol2CBase
-      HAVING SUM(ISNULL(d.Sol3CajasRep,0))>0
-      ORDER BY s.SolNum DESC,s.Sol2Folio;
     `);
   return {
     tempCod,
-    companyName: result.recordsets[3]?.[0]?.companyName || '',
-    exportData: Number(result.recordsets[3]?.[0]?.exportData || 0),
-    authorizedBy: result.recordsets[0] || [],
-    heights: result.recordsets[1] || [],
-    bases: result.recordsets[2] || [],
-    folios: result.recordsets[4] || [],
-    raiseFolios: result.recordsets[5] || [],
-    lowerFolios: result.recordsets[6] || []
+    companyName: result.recordsets[2]?.[0]?.companyName || '',
+    exportData: Number(result.recordsets[2]?.[0]?.exportData || 0),
+    heights: result.recordsets[0] || [],
+    bases: result.recordsets[1] || [],
+    folios: result.recordsets[3] || [],
+    raiseFolios: result.recordsets[4] || [],
+    lowerFolios: (result.recordsets[4] || []).filter((row) => Number(row.availableBoxes) > 0)
   };
+};
+
+const searchAuthorizedBy = async (empCod, query = {}) => {
+  const code = trim(query.code);
+  const search = trim(query.search).slice(0, 100);
+  const page = integer(query.page ?? 1, 'Página', { min: 1, max: 100000 });
+  const pageSize = integer(query.pageSize ?? 6, 'Tamaño de página', { min: 1, max: 10 });
+  if (code && (!/^\d{1,5}$/.test(code) || Number(code) > 32767)) {
+    return { rows: [], total: 0, page, pageSize };
+  }
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('EmpCod', sql.SmallInt, empCod)
+    .input('Code', sql.SmallInt, code ? Number(code) : null)
+    .input('Search', sql.NVarChar(100), search)
+    .input('Offset', sql.Int, (page - 1) * pageSize)
+    .input('PageSize', sql.Int, pageSize)
+    .query(`
+      SELECT COUNT(*) total
+      FROM DESPAAUTO
+      WHERE EmpCod=@EmpCod AND DAVig=1
+        AND (@Code IS NULL OR DACod=@Code)
+        AND (@Search='' OR CONVERT(varchar(20),DACod) LIKE '%'+@Search+'%' OR DANombre LIKE '%'+@Search+'%');
+      SELECT DACod code,RTRIM(DANombre) name
+      FROM DESPAAUTO
+      WHERE EmpCod=@EmpCod AND DAVig=1
+        AND (@Code IS NULL OR DACod=@Code)
+        AND (@Search='' OR CONVERT(varchar(20),DACod) LIKE '%'+@Search+'%' OR DANombre LIKE '%'+@Search+'%')
+      ORDER BY DACod
+      OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+    `);
+  return { rows: result.recordsets[1], total: result.recordsets[0][0].total, page, pageSize };
 };
 
 const addSource = async (empCod, loginValue, repNumValue) => {
@@ -626,7 +563,7 @@ const lowerSourceFolio = async (request, empCod, tempCod, folio) => {
         s.Sol2CAlt heightCode,s.Sol2CBase baseCode,s.Sol2Dispo dispatched
       FROM SOLICITUDES2 s JOIN SOLICITUDES1 h ON h.EmpCod=s.EmpCod AND h.TempCod=s.TempCod AND h.SolNum=s.SolNum
       WHERE s.EmpCod=@EmpCod AND s.TempCod=@TempCod AND s.Sol2Folio=@Folio
-        AND ISNULL(h.SolEstado,0)=1 AND ISNULL(s.Sol2Dispo,0)=0;
+        AND ISNULL(h.SolEstado,0)=1 AND ISNULL(s.Sol2Dispo,0)=0 ORDER BY s.SolNum DESC;
       SELECT d.Sol3Corr corr,CONVERT(char(10),d.sol3fecha,23) movementDate,d.Sol3espe species,d.Sol3Var variety,
         RTRIM(v.VarNom) varietyName,d.Sol3prod product,RTRIM(p.ProdNom) productName,
         d.Sol3Env container,RTRIM(n.EnvNom) containerName,d.Sol3CaT category,RTRIM(c.CatNom) categoryName,RTRIM(d.Sol3Cal) caliber,
@@ -639,7 +576,7 @@ const lowerSourceFolio = async (request, empCod, tempCod, folio) => {
       LEFT JOIN ENVCAT n ON n.EmpCod=d.EmpCod AND n.EnvCod=d.Sol3Env
       LEFT JOIN ENVCAT1 c ON c.EmpCod=d.EmpCod AND c.EnvCod=d.Sol3Env AND c.Catcod=d.Sol3CaT
       WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.Sol2Folio=@Folio
-        AND ISNULL(d.Sol3CajasRep,0)>0
+        AND d.SolNum=(SELECT TOP 1 s.SolNum FROM SOLICITUDES2 s JOIN SOLICITUDES1 h ON h.EmpCod=s.EmpCod AND h.TempCod=s.TempCod AND h.SolNum=s.SolNum WHERE s.EmpCod=@EmpCod AND s.TempCod=@TempCod AND s.Sol2Folio=@Folio AND h.SolEstado=1 AND s.Sol2Dispo=0 ORDER BY s.SolNum DESC)
       ORDER BY d.Sol3Corr;
     `);
   const header = result.recordsets[0]?.[0];
@@ -654,19 +591,13 @@ const applyPendingLowerAdjustments = (details, pendingMovementByCorr = new Map()
   const corr = Number(row.corr || 0);
   const hasMovement = pendingMovementByCorr.has(corr);
   const movement = hasMovement ? Number(pendingMovementByCorr.get(corr) || 0) : 0;
-  const discountedBoxes = Math.max(0, Number(row.discountedBoxes || row.originalBoxes || 0) + movement);
+  const discountedBoxes = Math.max(0, Number(row.discountedBoxes ?? row.originalBoxes ?? 0) + movement);
   return {
     ...row,
     // RepBajar loads Sol3CajasRep = PSRM_Cajas * -1 and then subtracts
     // that signed value from Sol3CajasDes.
     discountedBoxes,
-    // With no pending PSRM movement the XPZ lets the operator lower up to
-    // the current CajasDes balance.  Once a negative PSRM row exists, the
-    // editable value is that staged amount (the legacy panel does not apply
-    // the same detail twice in one session).
-    lowerableBoxes: hasMovement
-      ? movement < 0 ? Math.max(0, -movement) : 0
-      : discountedBoxes
+    lowerableBoxes: hasMovement ? 0 : discountedBoxes
   };
 });
 
@@ -683,7 +614,7 @@ const getSourceFolio = async (empCod, folioValue) => {
       varietyName: trim(row.varietyName), product: trim(row.product), productName: trim(row.productName),
       container: Number(row.container || 0), containerName: trim(row.containerName), category: Number(row.category || 0), categoryName: trim(row.categoryName), caliber: trim(row.caliber),
       totalBoxes: Number(row.totalBoxes || 0), repalletizedBoxes: Number(row.repalletizedBoxes || 0),
-      availableBoxes: Math.max(0, Number(row.totalBoxes || 0) - Number(row.repalletizedBoxes || 0)),
+      availableBoxes: Math.max(0, Number(row.totalBoxes || 0)),
       totalKilos: Number(row.totalKilos || 0), repalletizedKilos: Number(row.repalletizedKilos || 0)
     }))
   };
@@ -727,55 +658,6 @@ const getLowerSourceFolio = async (empCod, login, folioValue, repNumValue) => {
   };
 };
 
-const raiseSourceFolio = async (request, empCod, tempCod, login, repNum, folio) => {
-  const result = await request
-    .input('EmpCod', sql.SmallInt, empCod)
-    .input('TempCod', sql.Char(9), tempCod)
-    .input('Login', sql.Char(20), login)
-    .input('RepNum', sql.Decimal(10, 0), repNum)
-    .input('Folio', sql.Char(10), folio)
-    .query(`
-      SELECT TOP 1 r.REP0Nsol requestNumber,r.REP0Calt heightCode,r.REP0CBase baseCode
-      FROM REPALETIZAJE1 r
-      WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REPNum=@RepNum AND r.REP0Fol=@Folio;
-      SELECT TOP 1 1 negativeMovement
-      FROM REPALETIZAJE2 d
-      WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum AND d.REP0Fol=@Folio
-        AND ISNULL(d.REP1CajasRep,0)<0;
-      SELECT d.Rep1Corr corr,CONVERT(char(10),d.REP1FecPro,23) movementDate,
-        d.REP1Espe species,d.Rep1Var variety,RTRIM(v.VarNom) varietyName,
-        d.REP1Prod product,RTRIM(p.ProdNom) productName,d.Rep1Env container,RTRIM(n.EnvNom) containerName,
-        d.Rep1Cat category,RTRIM(c.CatNom) categoryName,RTRIM(d.REP1Cal) caliber,
-        ISNULL(s.Sol3Cajas,d.REP1CajasINS) originalBoxes,ISNULL(s.Sol3Kilos,d.REP1KilosINS) originalKilos,
-        ISNULL(d.REP1CajasRep,0) currentBoxes,ISNULL(d.REP1KilosRep,0) currentKilos,
-        ISNULL(ps.PSR_Cajas,0) reservedBoxes,ISNULL(ps.PSR_CajasO,0) occupiedBoxes
-      FROM REPALETIZAJE2 d
-      JOIN REPALETIZAJE1 r ON r.EmpCod=d.EmpCod AND r.TempCod=d.TempCod AND r.REPNum=d.REPNum AND r.REP0Fol=d.REP0Fol
-      LEFT JOIN SOLICITUDES3 s ON s.EmpCod=r.EmpCod AND s.TempCod=r.TempCod AND s.SolNum=r.REP0Nsol
-        AND s.Sol2Folio=r.REP0Fol AND s.Sol3Corr=d.Rep1Corr
-      LEFT JOIN PRODUCTORES p ON p.EmpCod=d.EmpCod AND p.ProdCod=d.REP1Prod
-      LEFT JOIN ESPECIES1 v ON v.EmpCod=d.EmpCod AND v.Especod=d.REP1Espe AND v.VarCod=d.Rep1Var
-      LEFT JOIN ENVCAT n ON n.EmpCod=d.EmpCod AND n.EnvCod=d.Rep1Env
-      LEFT JOIN ENVCAT1 c ON c.EmpCod=d.EmpCod AND c.EnvCod=d.Rep1Env AND c.Catcod=d.Rep1Cat
-      LEFT JOIN PS_SALREP01 ps ON ps.EmpCod=d.EmpCod AND ps.TempCod=d.TempCod AND ps.PSR_Login=@Login AND ps.PSR_NREp=d.REPNum
-        AND ps.PSR_Espe=d.REP1Espe AND ps.PSR_Var=d.Rep1Var AND ps.PSR_Prod=d.REP1Prod
-        AND ps.PSR_Env=d.Rep1Env AND ps.PSR_Cat=d.Rep1Cat AND ps.PSR_Cal=d.REP1Cal
-      WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum AND d.REP0Fol=@Folio
-        AND d.Rep1Mov=1 AND ISNULL(d.REP1CajasRep,0)>0
-      ORDER BY d.Rep1Corr;
-
-    `);
-  const header = result.recordsets[0]?.[0];
-  if (!header) throw new RepaletizajeError(404, 'FOLIO_NOT_IN_REPALETIZAJE', `El folio ${folio} no pertenece al repaletizaje.`);
-  if (result.recordsets[1]?.[0]) throw new RepaletizajeError(409, 'RAISE_NOT_ALLOWED', `El folio ${folio} tiene cajas bajadas en este repaletizaje y no permite subir cajas.`);
-  if (!result.recordsets[2]?.length) throw new RepaletizajeError(409, 'FOLIO_WITHOUT_RESERVATION', `El folio ${folio} no tiene cajas reservadas para subir.`);
-  return { header, details: result.recordsets[2] };
-};
-
-// RepSubir's source is the inspected folio, not only a folio already stored
-// in the current repaletizaje.  This mirrors the two GX8 grids: the first
-// reads SOLICITUDES3 (or a newly-created REPALETIZAJE2 folio), while the
-// available quantity comes from the current PS_SALREP01 reservation.
 const raiseSourceFolioXpz = async (request, empCod, tempCod, login, repNum, folio) => {
   const result = await request
     .input('EmpCod', sql.SmallInt, empCod)
@@ -819,10 +701,6 @@ const raiseSourceFolioXpz = async (request, empCod, tempCod, login, repNum, foli
         )
       ORDER BY d.Sol3Corr;
 
-      SELECT TOP 1 r.REP0Nsol solNum,r.REP0Nsol requestNumber,r.REP0Espe speciesCode,r.REP0Calt heightCode,r.REP0CBase baseCode,0 dispatched
-      FROM REPALETIZAJE1 r
-      WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REPNum=@RepNum AND r.REP0Fol=@Folio;
-
       SELECT d.Rep1Corr corr,CONVERT(char(10),d.REP1FecPro,23) movementDate,
         d.REP1Espe species,d.Rep1Var variety,RTRIM(v.VarNom) varietyName,
         d.REP1Prod product,RTRIM(p.ProdNom) productName,d.REP1Env container,RTRIM(n.EnvNom) containerName,
@@ -837,7 +715,6 @@ const raiseSourceFolioXpz = async (request, empCod, tempCod, login, repNum, foli
       LEFT JOIN ENVCAT n ON n.EmpCod=d.EmpCod AND n.EnvCod=d.REP1Env
       LEFT JOIN ENVCAT1 c ON c.EmpCod=d.EmpCod AND c.EnvCod=d.REP1Env AND c.Catcod=d.REP1Cat
       WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum AND d.REP0Fol=@Folio
-        AND d.Rep1Mov=1 AND ISNULL(d.REP1CajasRep,0)>0
       ORDER BY d.Rep1Corr;
 
       -- RepSubir's second GX8 grid is the PSR pool of the current
@@ -855,13 +732,18 @@ const raiseSourceFolioXpz = async (request, empCod, tempCod, login, repNum, foli
       LEFT JOIN ENVCAT n ON n.EmpCod=ps.EmpCod AND n.EnvCod=ps.PSR_Env
       LEFT JOIN ENVCAT1 c ON c.EmpCod=ps.EmpCod AND c.EnvCod=ps.PSR_Env AND c.Catcod=ps.PSR_Cat
       WHERE ps.EmpCod=@EmpCod AND ps.TempCod=@TempCod AND ps.PSR_Login=@Login AND ps.PSR_NREp=@RepNum
-        AND ISNULL(ps.PSR_Cajas,0)>0;
+        AND ISNULL(ps.PSR_Cajas,0)>0 ORDER BY ps.PSR_Espe,ps.PSR_Var,ps.PSR_Prod,ps.PSR_Env,ps.PSR_Cat,ps.PSR_Cal;
     `);
   const requestHeader = result.recordsets[0]?.[0];
-  const currentHeader = result.recordsets[2]?.[0];
-  const header = requestHeader || currentHeader;
-  const details = requestHeader ? result.recordsets[1] : result.recordsets[3];
-  const poolRows = result.recordsets[4] || [];
+  const header = requestHeader;
+  const movements = result.recordsets[2];
+  if (movements.some((row) => Number(row.repalletizedBoxes) < 0)) throw new RepaletizajeError(409, 'RAISE_NOT_ALLOWED', 'El folio tiene cajas bajadas en este repaletizaje.');
+  const details = result.recordsets[1].map((row) => {
+    const pending = movements.find((item) => item.corr === row.corr);
+    return { ...row, discountedBoxes: Number(row.discountedBoxes || 0) + Number(pending?.repalletizedBoxes || 0) };
+  });
+  details.push(...movements.filter((row) => !details.some((source) => source.corr === row.corr)));
+  const poolRows = result.recordsets[3] || [];
   if (!header) throw new RepaletizajeError(404, 'FOLIO_NOT_AVAILABLE', `El folio ${folio} no está disponible para subir cajas.`);
   if (!details?.length && !poolRows.length) throw new RepaletizajeError(409, 'FOLIO_WITHOUT_RESERVATION', `El folio ${folio} no tiene cajas reservadas para subir.`);
   return { header, details, poolRows };
@@ -883,6 +765,7 @@ const getRaiseSourceFolio = async (empCod, loginValue, repNumValue, folioValue) 
   return {
     tempCod,
     header: source.header,
+    folioDetails: source.details,
     details: detailsWithPool.map((row) => {
       // Do not depend on the SQL join's exact CHAR padding.  The XPZ
       // buscaCorr routine matches the PSR pool by the business attributes,
@@ -905,67 +788,113 @@ const getRaiseSourceFolio = async (empCod, loginValue, repNumValue, folioValue) 
   };
 };
 
-const writeFolio = async (transaction, { empCod, tempCod, login, repNum, item }) => {
-  const source = await sourceFolio(new sql.Request(transaction), empCod, tempCod, item.folio);
-  const height = item.heightCode || Number(source.header.heightCode || 0);
-  const base = item.baseCode || Number(source.header.baseCode || 0);
-  let totalRepalletized = 0;
-  let totalOriginal = 0;
-  for (const line of item.lines) {
-    const original = source.details.find((detail) => Number(detail.corr) === line.corr);
-    if (!original) throw new RepaletizajeError(409, 'DETAIL_NOT_FOUND', `El correlativo ${line.corr} no existe en el folio ${item.folio}.`);
-    const available = Math.max(0, Number(original.totalBoxes || 0) - Number(original.repalletizedBoxes || 0));
-    if (line.boxes > available) {
-      throw new RepaletizajeError(409, 'INSUFFICIENT_BOXES', `El folio ${item.folio}, correlativo ${line.corr}, solo tiene ${available} cajas disponibles.`);
-    }
-    const originalBoxes = line.originalBoxes || Number(original.totalBoxes || 0);
-    const originalKilos = line.originalKilos || Number(original.totalKilos || 0);
-    const existing = await new sql.Request(transaction)
+const resolvePalletCodes = async (transaction, empCod, payload, source = {}) => {
+  const height = integer(payload.heightCode ?? source.heightCode ?? 0, 'Altura', { min: 0, max: 32767 });
+  const base = integer(payload.baseCode ?? source.baseCode ?? 0, 'Base', { min: 0, max: 32767 });
+  const result = await new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod)
+    .input('Height', sql.SmallInt, height).input('Base', sql.SmallInt, base)
+    .query(`SELECT e.EmpTReg, a.TAlCod, b.TBPCod FROM DEFEMP e
+      LEFT JOIN TIPALT a ON a.EmpCod=e.EmpCod AND a.TAlCod=@Height
+      LEFT JOIN TIPBPA b ON b.EmpCod=e.EmpCod AND b.TBPCod=@Base WHERE e.EmpCod=@EmpCod;`);
+  const config = result.recordset[0];
+  if (!Number(config?.EmpTReg)) return { height: Number(source.heightCode || 0), base: Number(source.baseCode || 0) };
+  if (config.TAlCod == null || config.TBPCod == null) throw new RepaletizajeError(409, 'INVALID_PALLET', 'Seleccione una altura y una base válidas para la empresa.');
+  return { height, base };
+};
+
+const writeLowerFolio = async (transaction, empCod, tempCod, login, repNum, input, payload) => {
+  const source = await lowerSourceFolio(new sql.Request(transaction), empCod, tempCod, input.folio);
+  const { height, base } = await resolvePalletCodes(transaction, empCod, payload, source.header);
+  const sourceByCorr = new Map(source.details.map((row) => [Number(row.corr), row]));
+  let totalLowered = 0;
+  const totalOriginal = source.details.reduce((sum, row) => sum + Number(row.discountedBoxes ?? 0), 0);
+  const saved = [];
+  for (const line of input.lines) {
+    const original = sourceByCorr.get(line.corr);
+    if (!original) throw new RepaletizajeError(409, 'DETAIL_NOT_FOUND', `El correlativo ${line.corr} no tiene cajas repaletizadas en el folio ${input.folio}.`);
+    const stagedMovement = await new sql.Request(transaction)
       .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod)
       .input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
+      .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr)
+      .query('SELECT TOP 1 PSRM_Cajas movement FROM PS_SALREP02 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSRM_Login=@Login AND PSRM_Repa=@RepNum AND PSRM_Folio=@Folio AND PSRM_Corr=@Corr;');
+    const previousLowered = await new sql.Request(transaction)
+      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
+      .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr)
+      .query('SELECT COALESCE(SUM(CASE WHEN REP1CajasRep<0 THEN -REP1CajasRep ELSE 0 END),0) lowered FROM REPALETIZAJE2 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio AND Rep1Corr=@Corr;');
+    const alreadyLowered = Number(previousLowered.recordset[0]?.lowered || 0);
+    if (stagedMovement.recordset[0] || alreadyLowered > 0) throw new RepaletizajeError(409, 'DETAIL_ALREADY_MOVED', 'El correlativo ya tiene movimiento en este repaletizaje.');
+    const lowerable = Number(original.discountedBoxes ?? 0);
+    if (line.boxes > lowerable) {
+      throw new RepaletizajeError(409, 'INSUFFICIENT_REPALLETIZED_BOXES', `El detalle ${input.folio}/${line.corr} solo permite bajar ${lowerable} cajas.`);
+    }
+
+    const psr = await new sql.Request(transaction)
+      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
       .input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
       .input('Product', sql.Char(6), trim(original.product)).input('Container', sql.SmallInt, Number(original.container || 0))
       .input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber))
-      .query(`SELECT TOP 1 PSR_Cajas totalBoxes,PSR_CajasO occupied FROM PS_SALREP01 WITH (UPDLOCK,HOLDLOCK)
-        WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_Login=@Login AND PSR_NREp=@RepNum AND PSR_Espe=@Species
-          AND PSR_Var=@Variety AND PSR_Prod=@Product AND PSR_Env=@Container AND PSR_Cat=@Category AND PSR_Cal=@Caliber;`);
-    const current = existing.recordset[0];
-    if (current && line.boxes > Number(current.totalBoxes || 0) - Number(current.occupied || 0)) {
-      throw new RepaletizajeError(409, 'INSUFFICIENT_BOXES', `El detalle ${item.folio}/${line.corr} ya fue reservado por otro cambio.`);
-    }
-    const psr = new sql.Request(transaction)
-      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login)
-      .input('RepNum', sql.Decimal(10, 0), repNum).input('Species', sql.SmallInt, Number(original.species || 0))
-      .input('Variety', sql.Int, Number(original.variety || 0)).input('Product', sql.Char(6), trim(original.product))
-      .input('Container', sql.SmallInt, Number(original.container || 0)).input('Category', sql.SmallInt, Number(original.category || 0))
-      .input('Caliber', sql.Char(10), trim(original.caliber)).input('TotalBoxes', sql.SmallInt, Number(current?.totalBoxes || original.totalBoxes || 0))
-      .input('Boxes', sql.SmallInt, line.boxes);
-    await psr.query(current
-      ? `UPDATE PS_SALREP01 SET PSR_CajasO=ISNULL(PSR_CajasO,0)+@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_Login=@Login AND PSR_NREp=@RepNum AND PSR_Espe=@Species AND PSR_Var=@Variety AND PSR_Prod=@Product AND PSR_Env=@Container AND PSR_Cat=@Category AND PSR_Cal=@Caliber;`
-      : `INSERT INTO PS_SALREP01 (EmpCod,TempCod,PSR_Login,PSR_NREp,PSR_Espe,PSR_Var,PSR_Prod,PSR_Env,PSR_Cat,PSR_Cal,PSR_Cajas,PSR_CajasO) VALUES (@EmpCod,@TempCod,@Login,@RepNum,@Species,@Variety,@Product,@Container,@Category,@Caliber,@TotalBoxes,@Boxes);`);
+      .query('SELECT TOP 1 1 found FROM PS_SALREP01 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_Login=@Login AND PSR_NREp=@RepNum AND PSR_Espe=@Species AND PSR_Var=@Variety AND PSR_Prod=@Product AND PSR_Env=@Container AND PSR_Cat=@Category AND PSR_Cal=@Caliber;');
+    const reserve = new sql.Request(transaction)
+      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
+      .input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
+      .input('Product', sql.Char(6), trim(original.product)).input('Container', sql.SmallInt, Number(original.container || 0))
+      .input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber)).input('Boxes', sql.SmallInt, line.boxes);
+    await reserve.query(psr.recordset[0]
+      ? 'UPDATE PS_SALREP01 SET PSR_Cajas=ISNULL(PSR_Cajas,0)+@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_Login=@Login AND PSR_NREp=@RepNum AND PSR_Espe=@Species AND PSR_Var=@Variety AND PSR_Prod=@Product AND PSR_Env=@Container AND PSR_Cat=@Category AND PSR_Cal=@Caliber;'
+      : 'INSERT INTO PS_SALREP01 (EmpCod,TempCod,PSR_Login,PSR_NREp,PSR_Espe,PSR_Var,PSR_Prod,PSR_Env,PSR_Cat,PSR_Cal,PSR_Cajas,PSR_CajasO) VALUES (@EmpCod,@TempCod,@Login,@RepNum,@Species,@Variety,@Product,@Container,@Category,@Caliber,@Boxes,0);');
     await new sql.Request(transaction)
       .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login)
-      .input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), item.folio).input('Corr', sql.SmallInt, line.corr)
-      .input('Boxes', sql.SmallInt, line.boxes).query(`INSERT INTO PS_SALREP02 (EmpCod,TempCod,PSRM_Login,PSRM_Repa,PSRM_Folio,PSRM_Corr,PSRM_Cajas) VALUES (@EmpCod,@TempCod,@Login,@RepNum,@Folio,@Corr,@Boxes);`);
+      .input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr).input('Delta', sql.SmallInt, -line.boxes)
+      .query(`UPDATE PS_SALREP02 SET PSRM_Cajas=ISNULL(PSRM_Cajas,0)+@Delta
+        WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSRM_Login=@Login AND PSRM_Repa=@RepNum AND PSRM_Folio=@Folio AND PSRM_Corr=@Corr;
+        IF @@ROWCOUNT=0 INSERT INTO PS_SALREP02 (EmpCod,TempCod,PSRM_Login,PSRM_Repa,PSRM_Folio,PSRM_Corr,PSRM_Cajas)
+        VALUES (@EmpCod,@TempCod,@Login,@RepNum,@Folio,@Corr,@Delta);`);
+    const nextMovement = await new sql.Request(transaction)
+      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr)
+      .query('SELECT COALESCE(MAX(Rep1Mov),0)+1 movement FROM REPALETIZAJE2 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio AND Rep1Corr=@Corr;');
+    const movement = Number(nextMovement.recordset[0]?.movement || 1);
     await new sql.Request(transaction)
       .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-      .input('Folio', sql.Char(10), item.folio).input('Corr', sql.SmallInt, line.corr).input('MovementDate', sql.DateTime, line.movementDate || original.movementDate)
+      .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr).input('Movement', sql.SmallInt, movement)
       .input('Product', sql.Char(6), trim(original.product)).input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
       .input('Container', sql.SmallInt, Number(original.container || 0)).input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber))
-      .input('InsBoxes', sql.SmallInt, originalBoxes).input('InsKilos', sql.Money, originalKilos)
-      .input('RepBoxes', sql.SmallInt, line.boxes).input('RepKilos', sql.Money, line.repalletizedKilos)
-      .query(`INSERT INTO REPALETIZAJE2 (EmpCod,TempCod,REPNum,REP0Fol,Rep1Corr,Rep1Mov,REP1FecPro,REP1Prod,REP1Espe,Rep1Var,REP1Env,Rep1Cat,REP1Cal,REP1CajasINS,REP1KilosINS,REP1CajasRep,REP1KilosRep,REP1CajasDes,Rep1KilosDes)
-        VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Corr,1,@MovementDate,@Product,@Species,@Variety,@Container,@Category,@Caliber,@InsBoxes,@InsKilos,@RepBoxes,@RepKilos,@InsBoxes+@RepBoxes,@InsKilos+@RepKilos);`);
-    totalRepalletized += line.boxes;
-    totalOriginal += originalBoxes;
+      .input('InsBoxes', sql.SmallInt, Number(original.discountedBoxes ?? 0))
+      .input('RepBoxes', sql.SmallInt, -line.boxes)
+      .query(`INSERT INTO REPALETIZAJE2 (EmpCod,TempCod,REPNum,REP0Fol,Rep1Corr,Rep1Mov,REP1FecPro,REP1Prod,REP1Espe,Rep1Var,Rep1Env,Rep1Cat,REP1Cal,REP1CajasINS,REP1KilosINS,REP1CajasRep,REP1KilosRep,REP1CajasDes,Rep1KilosDes)
+        VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Corr,@Movement,GETDATE(),@Product,@Species,@Variety,@Container,@Category,@Caliber,@InsBoxes,0,@RepBoxes,0,@InsBoxes+@RepBoxes,0);`);
+    totalLowered += line.boxes;
+    saved.push({ corr: line.corr, boxes: line.boxes, movement });
   }
-  await new sql.Request(transaction)
-    .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), item.folio)
-    .input('Species', sql.SmallInt, Number(source.header.speciesCode || 0)).input('OriginalBoxes', sql.SmallInt, totalOriginal).input('Boxes', sql.SmallInt, totalRepalletized)
-    .input('Request', sql.Decimal(10, 0), Number(source.header.solNum || 0)).input('Height', sql.SmallInt, height).input('Base', sql.SmallInt, base)
-    .query(`INSERT INTO REPALETIZAJE1 (EmpCod,TempCod,REPNum,REP0Fol,REp0Espe,Rep0Cajas,REp0CajasR,REP0CajasDes,REP0Nsol,REP0Calt,REP0CBase,REP0TipAct)
-      VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Species,@OriginalBoxes,@Boxes,@OriginalBoxes+@Boxes,@Request,@Height,@Base,0);`);
-  return { folio: item.folio, boxes: totalRepalletized };
+
+  const existingFolio = await new sql.Request(transaction)
+    .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio)
+    .query('SELECT TOP 1 1 found FROM REPALETIZAJE1 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
+  if (existingFolio.recordset[0]) {
+    await new sql.Request(transaction)
+      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Boxes', sql.SmallInt, totalLowered).input('Height', sql.SmallInt, height).input('Base', sql.SmallInt, base)
+      .query('UPDATE REPALETIZAJE1 SET REP0Calt=@Height,REP0CBase=@Base,REP0CajasR=ISNULL(REP0CajasR,0)-@Boxes,REP0CajasDes=ISNULL(REP0Cajas,0)+ISNULL(REP0CajasR,0)-@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
+  } else {
+    // GRepBaja2_2 runs the same `repa` subroutine as GX8: if the source
+    // folio already belongs to a finalized repaletizaje, the new row is a
+    // repaletizaje action (REP0TipAct=1) and keeps that prior REPNum as
+    // REP0Nsol; otherwise it remains linked to the inspection request.
+    const finalizedSource = await new sql.Request(transaction)
+      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Folio', sql.Char(10), input.folio)
+      .query(`SELECT TOP 1 r.REPNum FROM REPALETIZAJE1 r
+        JOIN REPALETIZAJE h ON h.EmpCod=r.EmpCod AND h.TempCod=r.TempCod AND h.REPNum=r.REPNum
+        WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REP0Fol=@Folio AND h.REPEstado=1 ORDER BY r.REPNum DESC;`);
+    const actionType = finalizedSource.recordset[0] ? 1 : 0;
+    const requestNumber = finalizedSource.recordset[0]
+      ? Number(finalizedSource.recordset[0].REPNum)
+      : Number(source.header.solNum || source.header.requestNumber || 0);
+    await new sql.Request(transaction)
+      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio)
+      .input('Species', sql.SmallInt, Number(source.header.speciesCode || 0)).input('OriginalBoxes', sql.SmallInt, totalOriginal).input('Boxes', sql.SmallInt, totalLowered)
+      .input('Request', sql.Decimal(10, 0), requestNumber).input('Height', sql.SmallInt, height).input('Base', sql.SmallInt, base).input('ActionType', sql.SmallInt, actionType)
+      .query(`INSERT INTO REPALETIZAJE1 (EmpCod,TempCod,REPNum,REP0Fol,REp0Espe,Rep0Cajas,REp0CajasR,REP0CajasDes,REP0Nsol,REP0Calt,REP0CBase,REP0TipAct)
+        VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Species,@OriginalBoxes,-@Boxes,@OriginalBoxes-@Boxes,@Request,@Height,@Base,@ActionType);`);
+  }
+  return { repNum, folio: input.folio, status: 0, lines: saved };
 };
 
 const lowerRepaletizajeBoxes = async (empCod, login, repNumValue, payload) => {
@@ -982,188 +911,15 @@ const lowerRepaletizajeBoxes = async (empCod, login, repNumValue, payload) => {
     if (!header.recordset[0]) throw new RepaletizajeError(404, 'NOT_FOUND', 'El repaletizaje no existe.');
     if (Number(header.recordset[0].status) !== 0) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'Solo se pueden bajar cajas en un repaletizaje en proceso.');
 
-    const source = await lowerSourceFolio(new sql.Request(transaction), empCod, tempCod, input.folio);
-    const sourceByCorr = new Map(source.details.map((row) => [Number(row.corr), row]));
-    let totalLowered = 0;
-    let totalOriginal = 0;
-    const saved = [];
-    for (const line of input.lines) {
-      const original = sourceByCorr.get(line.corr);
-      if (!original) throw new RepaletizajeError(409, 'DETAIL_NOT_FOUND', `El correlativo ${line.corr} no tiene cajas repaletizadas en el folio ${input.folio}.`);
-      const stagedMovement = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod)
-        .input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr)
-        .query('SELECT TOP 1 PSRM_Cajas movement FROM PS_SALREP02 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSRM_Login=@Login AND PSRM_Repa=@RepNum AND PSRM_Folio=@Folio AND PSRM_Corr=@Corr;');
-      const previousLowered = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr)
-        .query('SELECT COALESCE(SUM(CASE WHEN REP1CajasRep<0 THEN -REP1CajasRep ELSE 0 END),0) lowered FROM REPALETIZAJE2 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio AND Rep1Corr=@Corr;');
-      const alreadyLowered = Number(previousLowered.recordset[0]?.lowered || 0);
-      const hasStagedMovement = Boolean(stagedMovement.recordset[0]);
-      const stagedLowerable = hasStagedMovement
-        ? Math.max(0, -Number(stagedMovement.recordset[0].movement || 0))
-        : null;
-      const lowerable = hasStagedMovement
-        ? stagedLowerable
-        : Math.max(0, Number(original.discountedBoxes || original.originalBoxes || 0) - alreadyLowered);
-      if (line.boxes > lowerable) {
-        throw new RepaletizajeError(409, 'INSUFFICIENT_REPALLETIZED_BOXES', `El detalle ${input.folio}/${line.corr} solo permite bajar ${lowerable} cajas.`);
-      }
-
-      const weight = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('Env', sql.SmallInt, Number(original.container || 0))
-        .query('SELECT TOP 1 COALESCE(EnvPesoSag,EnvPeso,0) weight,COALESCE(EnvDestare,0) tare FROM ENVCAT WHERE EmpCod=@EmpCod AND EnvCod=@Env;');
-      const kilos = line.boxes * (Number(weight.recordset[0]?.weight || 0) - Number(weight.recordset[0]?.tare || 0));
-      const psr = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
-        .input('Product', sql.Char(6), trim(original.product)).input('Container', sql.SmallInt, Number(original.container || 0))
-        .input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber))
-        .query('SELECT TOP 1 1 found FROM PS_SALREP01 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_Login=@Login AND PSR_NREp=@RepNum AND PSR_Espe=@Species AND PSR_Var=@Variety AND PSR_Prod=@Product AND PSR_Env=@Container AND PSR_Cat=@Category AND PSR_Cal=@Caliber;');
-      const reserve = new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
-        .input('Product', sql.Char(6), trim(original.product)).input('Container', sql.SmallInt, Number(original.container || 0))
-        .input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber)).input('Boxes', sql.SmallInt, line.boxes);
-      await reserve.query(psr.recordset[0]
-        ? 'UPDATE PS_SALREP01 SET PSR_Cajas=ISNULL(PSR_Cajas,0)+@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_Login=@Login AND PSR_NREp=@RepNum AND PSR_Espe=@Species AND PSR_Var=@Variety AND PSR_Prod=@Product AND PSR_Env=@Container AND PSR_Cat=@Category AND PSR_Cal=@Caliber;'
-        : 'INSERT INTO PS_SALREP01 (EmpCod,TempCod,PSR_Login,PSR_NREp,PSR_Espe,PSR_Var,PSR_Prod,PSR_Env,PSR_Cat,PSR_Cal,PSR_Cajas,PSR_CajasO) VALUES (@EmpCod,@TempCod,@Login,@RepNum,@Species,@Variety,@Product,@Container,@Category,@Caliber,@Boxes,0);');
-      await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login)
-        .input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr).input('Delta', sql.SmallInt, -line.boxes)
-        .query(`UPDATE PS_SALREP02 SET PSRM_Cajas=ISNULL(PSRM_Cajas,0)+@Delta
-          WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSRM_Login=@Login AND PSRM_Repa=@RepNum AND PSRM_Folio=@Folio AND PSRM_Corr=@Corr;
-          IF @@ROWCOUNT=0 INSERT INTO PS_SALREP02 (EmpCod,TempCod,PSRM_Login,PSRM_Repa,PSRM_Folio,PSRM_Corr,PSRM_Cajas)
-          VALUES (@EmpCod,@TempCod,@Login,@RepNum,@Folio,@Corr,@Delta);`);
-      const nextMovement = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr)
-        .query('SELECT COALESCE(MAX(Rep1Mov),0)+1 movement FROM REPALETIZAJE2 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio AND Rep1Corr=@Corr;');
-      const movement = Number(nextMovement.recordset[0]?.movement || 1);
-      await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr).input('Movement', sql.SmallInt, movement).input('MovementDate', sql.DateTime, original.movementDate || new Date())
-        .input('Product', sql.Char(6), trim(original.product)).input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
-        .input('Container', sql.SmallInt, Number(original.container || 0)).input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber))
-        .input('InsBoxes', sql.SmallInt, Number(original.discountedBoxes || original.originalBoxes || 0)).input('InsKilos', sql.Money, Number(original.discountedKilos || original.originalKilos || 0))
-        .input('RepBoxes', sql.SmallInt, -line.boxes).input('RepKilos', sql.Money, -kilos)
-        .query(`INSERT INTO REPALETIZAJE2 (EmpCod,TempCod,REPNum,REP0Fol,Rep1Corr,Rep1Mov,REP1FecPro,REP1Prod,REP1Espe,Rep1Var,Rep1Env,Rep1Cat,REP1Cal,REP1CajasINS,REP1KilosINS,REP1CajasRep,REP1KilosRep,REP1CajasDes,Rep1KilosDes)
-          VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Corr,@Movement,@MovementDate,@Product,@Species,@Variety,@Container,@Category,@Caliber,@InsBoxes,@InsKilos,@RepBoxes,@RepKilos,@InsBoxes+@RepBoxes,@InsKilos+@RepKilos);`);
-      totalLowered += line.boxes;
-      totalOriginal += Number(original.discountedBoxes || original.originalBoxes || 0);
-      saved.push({ corr: line.corr, boxes: line.boxes, movement });
-    }
-
-    const existingFolio = await new sql.Request(transaction)
-      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio)
-      .query('SELECT TOP 1 1 found FROM REPALETIZAJE1 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
-    if (existingFolio.recordset[0]) {
-      await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Boxes', sql.SmallInt, totalLowered)
-        .query('UPDATE REPALETIZAJE1 SET REP0CajasR=ISNULL(REP0CajasR,0)-@Boxes,REP0CajasDes=ISNULL(REP0Cajas,0)+ISNULL(REP0CajasR,0)-@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
-    } else {
-      // GRepBaja2_2 runs the same `repa` subroutine as GX8: if the source
-      // folio already belongs to a finalized repaletizaje, the new row is a
-      // repaletizaje action (REP0TipAct=1) and keeps that prior REPNum as
-      // REP0Nsol; otherwise it remains linked to the inspection request.
-      const finalizedSource = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Folio', sql.Char(10), input.folio)
-        .query(`SELECT TOP 1 r.REPNum FROM REPALETIZAJE1 r
-          JOIN REPALETIZAJE h ON h.EmpCod=r.EmpCod AND h.TempCod=r.TempCod AND h.REPNum=r.REPNum
-          WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REP0Fol=@Folio AND h.REPEstado=1;`);
-      const actionType = finalizedSource.recordset[0] ? 1 : 0;
-      const requestNumber = finalizedSource.recordset[0]
-        ? Number(finalizedSource.recordset[0].REPNum)
-        : Number(source.header.solNum || source.header.requestNumber || 0);
-      await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio)
-        .input('Species', sql.SmallInt, Number(source.header.speciesCode || 0)).input('OriginalBoxes', sql.SmallInt, totalOriginal).input('Boxes', sql.SmallInt, totalLowered)
-        .input('Request', sql.Decimal(10, 0), requestNumber).input('Height', sql.SmallInt, Number(source.header.heightCode || 0)).input('Base', sql.SmallInt, Number(source.header.baseCode || 0)).input('ActionType', sql.SmallInt, actionType)
-        .query(`INSERT INTO REPALETIZAJE1 (EmpCod,TempCod,REPNum,REP0Fol,REp0Espe,Rep0Cajas,REp0CajasR,REP0CajasDes,REP0Nsol,REP0Calt,REP0CBase,REP0TipAct)
-          VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Species,@OriginalBoxes,-@Boxes,@OriginalBoxes-@Boxes,@Request,@Height,@Base,@ActionType);`);
-    }
+    const result = await writeLowerFolio(transaction, empCod, tempCod, login, repNum, input, payload);
     await transaction.commit();
-    return { repNum, folio: input.folio, status: 0, lines: saved };
+    return result;
   } catch (error) {
     if (!transaction._aborted) await transaction.rollback().catch(() => undefined);
     throw error;
   }
 };
 
-const raiseRepaletizajeBoxes = async (empCod, login, repNumValue, payload) => {
-  const repNum = integer(repNumValue, 'N° interno', { min: 1 });
-  const input = normalizeRaisePayload(payload);
-  const pool = await getPool();
-  const transaction = new sql.Transaction(pool);
-  try {
-    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
-    const tempCod = await activeSeason(new sql.Request(transaction), empCod);
-    const header = await new sql.Request(transaction)
-      .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-      .query('SELECT TOP 1 REPEstado status FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
-    if (!header.recordset[0]) throw new RepaletizajeError(404, 'NOT_FOUND', 'El repaletizaje no existe.');
-    if (Number(header.recordset[0].status) !== 0) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'Solo se pueden subir cajas en un repaletizaje en proceso.');
-
-    const source = await raiseSourceFolio(new sql.Request(transaction), empCod, tempCod, login, repNum, input.folio);
-    const sourceByCorr = new Map(source.details.map((row) => [Number(row.corr), row]));
-    const saved = [];
-    for (const line of input.lines) {
-      const original = sourceByCorr.get(line.corr);
-      if (!original) throw new RepaletizajeError(409, 'DETAIL_NOT_FOUND', `El correlativo ${line.corr} no está disponible para subir cajas en el folio ${input.folio}.`);
-      const available = Math.max(0, Number(original.reservedBoxes || 0) - Number(original.occupiedBoxes || 0));
-      if (line.boxes > available) {
-        throw new RepaletizajeError(409, 'INSUFFICIENT_BOXES', `El detalle ${input.folio}/${line.corr} solo tiene ${available} cajas disponibles para subir.`);
-      }
-
-      const weight = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('Env', sql.SmallInt, Number(original.container || 0))
-        .query('SELECT TOP 1 COALESCE(EnvPesoSag,EnvPeso,0) weight,COALESCE(EnvDestare,0) tare FROM ENVCAT WHERE EmpCod=@EmpCod AND EnvCod=@Env;');
-      const kilos = line.boxes * (Number(weight.recordset[0]?.weight || 0) - Number(weight.recordset[0]?.tare || 0));
-      const psr = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
-        .input('Product', sql.Char(6), trim(original.product)).input('Container', sql.SmallInt, Number(original.container || 0))
-        .input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber)).input('Boxes', sql.SmallInt, line.boxes)
-        .query(`UPDATE PS_SALREP01 SET PSR_CajasO=ISNULL(PSR_CajasO,0)+@Boxes
-          WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_Login=@Login AND PSR_NREp=@RepNum AND PSR_Espe=@Species
-            AND PSR_Var=@Variety AND PSR_Prod=@Product AND PSR_Env=@Container AND PSR_Cat=@Category AND PSR_Cal=@Caliber
-            AND ISNULL(PSR_CajasO,0)+@Boxes<=ISNULL(PSR_Cajas,0);`);
-      if (!psr.rowsAffected.some((count) => count > 0)) throw new RepaletizajeError(409, 'RESERVATION_NOT_FOUND', `No quedan cajas reservadas para subir en el detalle ${input.folio}/${line.corr}.`);
-
-      const psrm = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login)
-        .input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr).input('Boxes', sql.SmallInt, line.boxes)
-        .query(`UPDATE PS_SALREP02 SET PSRM_Cajas=ISNULL(PSRM_Cajas,0)+@Boxes
-          WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSRM_Login=@Login AND PSRM_Repa=@RepNum AND PSRM_Folio=@Folio AND PSRM_Corr=@Corr;
-          IF @@ROWCOUNT=0 INSERT INTO PS_SALREP02 (EmpCod,TempCod,PSRM_Login,PSRM_Repa,PSRM_Folio,PSRM_Corr,PSRM_Cajas)
-          VALUES (@EmpCod,@TempCod,@Login,@RepNum,@Folio,@Corr,@Boxes);`);
-
-      const movement = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, line.corr).input('Boxes', sql.SmallInt, line.boxes).input('Kilos', sql.Money, kilos)
-        .query(`UPDATE REPALETIZAJE2 SET REP1CajasRep=ISNULL(REP1CajasRep,0)+@Boxes,Rep1KilosRep=ISNULL(Rep1KilosRep,0)+@Kilos,
-            REP1CajasDes=ISNULL(REP1CajasDes,0)+@Boxes,Rep1KilosDes=ISNULL(Rep1KilosDes,0)+@Kilos
-          WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio AND Rep1Corr=@Corr AND Rep1Mov=1;`);
-      if (!movement.rowsAffected.some((count) => count > 0)) throw new RepaletizajeError(409, 'DETAIL_NOT_FOUND', `No existe el detalle ${input.folio}/${line.corr} en el repaletizaje.`);
-      await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Folio', sql.Char(10), input.folio).input('Boxes', sql.SmallInt, line.boxes)
-        .query('UPDATE REPALETIZAJE1 SET REP0CajasR=ISNULL(REP0CajasR,0)+@Boxes,REP0CajasDes=ISNULL(REP0Cajas,0)+ISNULL(REP0CajasR,0)+@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
-      saved.push({ corr: line.corr, boxes: line.boxes });
-    }
-    await transaction.commit();
-    return { repNum, folio: input.folio, status: 0, lines: saved };
-  } catch (error) {
-    if (!transaction._aborted) await transaction.rollback().catch(() => undefined);
-    throw error;
-  }
-};
-
-// Transactional implementation of RepSubir.  The legacy procedure first
-// consumes the reservation (PSR_CajasO/PSRM) and then creates or updates the
-// folio/detail in the current repaletizaje.  Keeping those writes in one
-// serializable transaction prevents two operators from consuming the same
-// reserved boxes.
 const raiseRepaletizajeBoxesXpz = async (empCod, login, repNumValue, payload) => {
   const repNum = integer(repNumValue, 'N° interno', { min: 1 });
   const input = normalizeRaisePayload(payload);
@@ -1179,6 +935,7 @@ const raiseRepaletizajeBoxesXpz = async (empCod, login, repNumValue, payload) =>
     if (Number(header.recordset[0].status) !== 0) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'Solo se pueden subir cajas en un repaletizaje en proceso.');
 
     const source = await raiseSourceFolioXpz(new sql.Request(transaction), empCod, tempCod, login, repNum, input.folio);
+    const { height, base } = await resolvePalletCodes(transaction, empCod, payload, source.header);
     const sourceDetails = buildRaiseDetails(source.details, source.poolRows);
     const sourceByCorr = new Map(sourceDetails.map((row) => [Number(row.corr), row]));
     const saved = [];
@@ -1186,7 +943,7 @@ const raiseRepaletizajeBoxesXpz = async (empCod, login, repNumValue, payload) =>
     for (const line of input.lines) {
       const original = line.species === undefined
         ? sourceByCorr.get(line.corr)
-        : sourceDetails.find((row) => raiseAttributeKey(row) === raiseAttributeKey(line)) || sourceByCorr.get(line.corr);
+        : sourceDetails.find((row) => raiseAttributeKey(row) === raiseAttributeKey(line));
       if (!original) throw new RepaletizajeError(409, 'DETAIL_NOT_FOUND', `El correlativo ${line.corr} no está disponible para subir cajas en el folio ${input.folio}.`);
       const corr = Number(original.corr || line.corr);
       const available = Math.max(0, Number(original.reservedBoxes || 0) - Number(original.occupiedBoxes || 0));
@@ -1202,10 +959,6 @@ const raiseRepaletizajeBoxesXpz = async (empCod, login, repNumValue, payload) =>
         throw new RepaletizajeError(409, 'RAISE_NOT_ALLOWED', `El detalle ${input.folio}/${line.corr} tiene cajas bajadas en este repaletizaje y no permite subir cajas.`);
       }
 
-      const weight = await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('Env', sql.SmallInt, Number(original.container || 0))
-        .query('SELECT TOP 1 COALESCE(EnvPesoSag,EnvPeso,0) weight,COALESCE(EnvDestare,0) tare FROM ENVCAT WHERE EmpCod=@EmpCod AND EnvCod=@Env;');
-      const kilos = line.boxes * (Number(weight.recordset[0]?.weight || 0) - Number(weight.recordset[0]?.tare || 0));
       const psr = await new sql.Request(transaction)
         .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Login', sql.Char(20), login).input('RepNum', sql.Decimal(10, 0), repNum)
         .input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
@@ -1227,17 +980,17 @@ const raiseRepaletizajeBoxesXpz = async (empCod, login, repNumValue, payload) =>
 
       const movementRequest = new sql.Request(transaction)
         .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-        .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, corr).input('Boxes', sql.SmallInt, line.boxes).input('Kilos', sql.Money, kilos)
-        .input('MovementDate', sql.DateTime, original.movementDate || new Date()).input('Product', sql.Char(6), trim(original.product))
+        .input('Folio', sql.Char(10), input.folio).input('Corr', sql.SmallInt, corr).input('Boxes', sql.SmallInt, line.boxes)
+        .input('Product', sql.Char(6), trim(original.product))
         .input('Species', sql.SmallInt, Number(original.species || 0)).input('Variety', sql.Int, Number(original.variety || 0))
         .input('Container', sql.SmallInt, Number(original.container || 0)).input('Category', sql.SmallInt, Number(original.category || 0)).input('Caliber', sql.Char(10), trim(original.caliber))
-        .input('InsBoxes', sql.SmallInt, Number(original.originalBoxes || 0)).input('InsKilos', sql.Money, Number(original.originalKilos || 0));
+        .input('InsBoxes', sql.SmallInt, Number(original.discountedBoxes || 0));
       await movementRequest.query(existingMovement.recordset[0]
-        ? `UPDATE REPALETIZAJE2 SET REP1CajasRep=ISNULL(REP1CajasRep,0)+@Boxes,Rep1KilosRep=ISNULL(Rep1KilosRep,0)+@Kilos,
-            REP1CajasDes=ISNULL(REP1CajasDes,0)+@Boxes,Rep1KilosDes=ISNULL(Rep1KilosDes,0)+@Kilos
+        ? `UPDATE REPALETIZAJE2 SET REP1CajasRep=ISNULL(REP1CajasRep,0)+@Boxes,
+            REP1CajasDes=ISNULL(REP1CajasDes,0)+@Boxes
           WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio AND Rep1Corr=@Corr AND Rep1Mov=1;`
         : `INSERT INTO REPALETIZAJE2 (EmpCod,TempCod,REPNum,REP0Fol,Rep1Corr,Rep1Mov,REP1FecPro,REP1Prod,REP1Espe,Rep1Var,Rep1Env,Rep1Cat,REP1Cal,REP1CajasINS,REP1KilosINS,REP1CajasRep,REP1KilosRep,REP1CajasDes,Rep1KilosDes)
-          VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Corr,1,@MovementDate,@Product,@Species,@Variety,@Container,@Category,@Caliber,@InsBoxes,@InsKilos,@Boxes,@Kilos,@InsBoxes+@Boxes,@InsKilos+@Kilos);`);
+          VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Corr,1,GETDATE(),@Product,@Species,@Variety,@Container,@Category,@Caliber,@InsBoxes,0,@Boxes,0,@InsBoxes+@Boxes,0);`);
       totalRaised += line.boxes;
       saved.push({ corr, boxes: line.boxes });
     }
@@ -1247,18 +1000,18 @@ const raiseRepaletizajeBoxesXpz = async (empCod, login, repNumValue, payload) =>
       .query('SELECT TOP 1 REP0Cajas,REP0CajasR FROM REPALETIZAJE1 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
     if (existingFolio.recordset[0]) {
       await new sql.Request(transaction)
-        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Boxes', sql.SmallInt, totalRaised)
-        .query('UPDATE REPALETIZAJE1 SET REP0CajasR=ISNULL(REP0CajasR,0)+@Boxes,REP0CajasDes=ISNULL(REP0Cajas,0)+ISNULL(REP0CajasR,0)+@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
+        .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio).input('Boxes', sql.SmallInt, totalRaised).input('Height', sql.SmallInt, height).input('Base', sql.SmallInt, base)
+        .query('UPDATE REPALETIZAJE1 SET REP0Calt=@Height,REP0CBase=@Base,REP0CajasR=ISNULL(REP0CajasR,0)+@Boxes,REP0CajasDes=ISNULL(REP0Cajas,0)+ISNULL(REP0CajasR,0)+@Boxes WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio;');
     } else {
-      const sourceOriginal = sourceDetails.reduce((sum, row) => sum + Number(row.originalBoxes || 0), 0);
+      const sourceOriginal = source.details.reduce((sum, row) => sum + Number(row.discountedBoxes ?? 0), 0);
       const finalized = await new sql.Request(transaction)
         .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Folio', sql.Char(10), input.folio)
-        .query(`SELECT TOP 1 1 found FROM REPALETIZAJE1 r JOIN REPALETIZAJE h ON h.EmpCod=r.EmpCod AND h.TempCod=r.TempCod AND h.REPNum=r.REPNum
-          WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REP0Fol=@Folio AND h.REPEstado=1;`);
+        .query(`SELECT TOP 1 r.REPNum FROM REPALETIZAJE1 r JOIN REPALETIZAJE h ON h.EmpCod=r.EmpCod AND h.TempCod=r.TempCod AND h.REPNum=r.REPNum
+          WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REP0Fol=@Folio AND h.REPEstado=1 ORDER BY r.REPNum DESC;`);
       await new sql.Request(transaction)
         .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), input.folio)
         .input('Species', sql.SmallInt, Number(sourceDetails[0]?.species || 0)).input('OriginalBoxes', sql.SmallInt, sourceOriginal).input('Boxes', sql.SmallInt, totalRaised)
-        .input('Request', sql.Decimal(10, 0), finalized.recordset[0] ? Number(finalized.recordset[0].REPNum) : Number(source.header.solNum || source.header.requestNumber || 0)).input('Height', sql.SmallInt, Number(source.header.heightCode || 0)).input('Base', sql.SmallInt, Number(source.header.baseCode || 0)).input('ActionType', sql.SmallInt, finalized.recordset[0] ? 1 : 0)
+        .input('Request', sql.Decimal(10, 0), finalized.recordset[0] ? Number(finalized.recordset[0].REPNum) : Number(source.header.solNum || source.header.requestNumber || 0)).input('Height', sql.SmallInt, height).input('Base', sql.SmallInt, base).input('ActionType', sql.SmallInt, finalized.recordset[0] ? 1 : 0)
         .query(`INSERT INTO REPALETIZAJE1 (EmpCod,TempCod,REPNum,REP0Fol,REp0Espe,Rep0Cajas,REp0CajasR,REP0CajasDes,REP0Nsol,REP0Calt,REP0CBase,REP0TipAct)
           VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Species,@OriginalBoxes,@Boxes,@OriginalBoxes+@Boxes,@Request,@Height,@Base,@ActionType);`);
     }
@@ -1415,15 +1168,19 @@ const getRepaletizaje = async (empCod, repNumValue) => {
       WHERE h.EmpCod=@EmpCod AND h.TempCod=@TempCod AND h.REPNum=@RepNum;
       SELECT d.EmpCod empCod,RTRIM(d.TempCod) tempCod,d.REPNum repNum,RTRIM(d.REP0Fol) folio,d.REp0Espe speciesCode,
         RTRIM(e.EspeNom) speciesName,d.Rep0Cajas originalBoxes,d.REp0CajasR repalletizedBoxes,d.REP0CajasDes discountedBoxes,
-        d.REP0Nsol requestNumber,d.REP0Calt heightCode,d.REP0CBase baseCode,d.REP0TipAct actionType
+        d.REP0Nsol requestNumber,d.REP0Calt heightCode,d.REP0CBase baseCode,d.REP0TipAct actionType,
+        h.SolnumI inspectionNumber,h.SolDest destination,CONVERT(char(8),h.Solfecha,112) inspectionDate,e.EspeSag sagSpecies
       FROM REPALETIZAJE1 d LEFT JOIN ESPECIES e ON e.EmpCod=d.EmpCod AND e.Especod=d.REp0Espe
+      LEFT JOIN SOLICITUDES1 h ON h.EmpCod=d.EmpCod AND h.TempCod=d.TempCod AND h.SolNum=d.REP0Nsol
       WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum ORDER BY d.REP0Fol;
       SELECT d.EmpCod empCod,RTRIM(d.TempCod) tempCod,d.REPNum repNum,RTRIM(d.REP0Fol) folio,d.Rep1Corr corr,d.Rep1Mov movement,
         CONVERT(char(10),d.REP1FecPro,23) movementDate,RTRIM(d.REP1Prod) product,d.REP1Espe speciesCode,RTRIM(e.EspeNom) speciesName,
-        d.Rep1Var variety,d.REP1Env container,RTRIM(n.EnvNom) containerName,d.REP1Cat category,RTRIM(c.CatNom) categoryName,
+        d.Rep1Var variety,RTRIM(v.VarNom) varietyName,RTRIM(p.ProdNom) productName,d.REP1Env container,RTRIM(n.EnvNom) containerName,d.REP1Cat category,RTRIM(c.CatNom) categoryName,
         RTRIM(d.REP1Cal) caliber,d.REP1CajasINS originalBoxes,d.REP1KilosINS originalKilos,d.REP1CajasRep repalletizedBoxes,
         d.REP1KilosRep repalletizedKilos,d.REP1CajasDes discountedBoxes,d.Rep1KilosDes discountedKilos
       FROM REPALETIZAJE2 d LEFT JOIN ESPECIES e ON e.EmpCod=d.EmpCod AND e.Especod=d.REP1Espe
+        LEFT JOIN ESPECIES1 v ON v.EmpCod=d.EmpCod AND v.Especod=d.REP1Espe AND v.VarCod=d.Rep1Var
+        LEFT JOIN PRODUCTORES p ON p.EmpCod=d.EmpCod AND p.ProdCod=d.REP1Prod
         LEFT JOIN ENVCAT n ON n.EmpCod=d.EmpCod AND n.EnvCod=d.REP1Env
         LEFT JOIN ENVCAT1 c ON c.EmpCod=d.EmpCod AND c.EnvCod=d.REP1Env AND c.Catcod=d.REP1Cat
       WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum ORDER BY d.REP0Fol,d.Rep1Corr,d.Rep1Mov;
@@ -1454,7 +1211,10 @@ const createRepaletizaje = async (empCod, login, payload) => {
         (EmpCod,TempCod,REPNum,REPNumF,REPFecha,REPLogCrea,REPFecCrea,REPEstado,DACod)
         VALUES (@EmpCod,@TempCod,@RepNum,0,@Date,@Login,GETDATE(),0,@DaCod);`);
     const saved = [];
-    for (const item of input.folios) saved.push(await writeFolio(transaction, { empCod, tempCod, login, repNum, item }));
+    for (const item of input.folios) {
+      await sourceFolio(new sql.Request(transaction), empCod, tempCod, item.folio);
+      saved.push(await writeLowerFolio(transaction, empCod, tempCod, login, repNum, item, item));
+    }
     await transaction.commit();
     return { repNum, tempCod, status: 0, folios: saved };
   } catch (error) {
@@ -1510,12 +1270,13 @@ const appendNewRepaletizajeFolio = async (empCod, loginValue, repNumValue, paylo
       .query(`SELECT TOP 1 SolNum
         FROM SOLICITUDES1 WITH (UPDLOCK,HOLDLOCK)
         WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND SolEstado=1
-          AND (SolNum=@Request OR SolnumI=@Request);`);
+          AND SolnumI=@Request;`);
     if (!approvedRequest.recordset[0]) throw new RepaletizajeError(409, 'REQUEST_NOT_APPROVED', `La solicitud ${input.requestNumber} no existe o no está aprobada.`);
     // PTraeNumSol in GX8 resolves a displayed SolnumI back to the internal
     // SolNum before RepAgregar writes REP0Nsol.  Persist that internal key so
     // later joins to SOLICITUDES2/3 and Finalizar use the same relation.
     const internalRequestNumber = Number(approvedRequest.recordset[0].SolNum);
+    const { height, base } = await resolvePalletCodes(transaction, empCod, input);
 
     await new sql.Request(transaction)
       .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
@@ -1560,7 +1321,7 @@ const appendNewRepaletizajeFolio = async (empCod, loginValue, repNumValue, paylo
     await new sql.Request(transaction)
       .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
       .input('Folio', sql.Char(10), input.folio).input('Species', sql.SmallInt, species).input('Boxes', sql.SmallInt, totalBoxes)
-      .input('Request', sql.Decimal(10, 0), internalRequestNumber).input('Height', sql.SmallInt, input.heightCode).input('Base', sql.SmallInt, input.baseCode)
+      .input('Request', sql.Decimal(10, 0), internalRequestNumber).input('Height', sql.SmallInt, height).input('Base', sql.SmallInt, base)
       .query(`INSERT INTO REPALETIZAJE1
         (EmpCod,TempCod,REPNum,REP0Fol,REp0Espe,Rep0Cajas,REp0CajasR,REP0CajasDes,REP0Nsol,REP0Calt,REP0CBase,REP0TipAct)
         VALUES (@EmpCod,@TempCod,@RepNum,@Folio,@Species,0,@Boxes,@Boxes,@Request,@Height,@Base,1);`);
@@ -1764,18 +1525,39 @@ const annulRepaletizaje = async (empCod, repNumValue) => {
     const header = await new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
       .query('SELECT TOP 1 REPEstado status FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
     if (!header.recordset[0]) throw new RepaletizajeError(404, 'NOT_FOUND', 'El repaletizaje no existe.');
-    if (Number(header.recordset[0].status) !== 0) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'Solo se puede anular un repaletizaje en proceso.');
-    const rows = await new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).query('SELECT d.*,r.REP0Nsol requestNumber FROM REPALETIZAJE2 d JOIN REPALETIZAJE1 r ON r.EmpCod=d.EmpCod AND r.TempCod=d.TempCod AND r.REPNum=d.REPNum AND r.REP0Fol=d.REP0Fol WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum;');
-    const grouped = new Map();
-    for (const row of rows.recordset) {
-      const key = `${trim(row.REP0Fol)}|${row.requestNumber}`;
-      if (!grouped.has(key)) grouped.set(key, { folio: trim(row.REP0Fol), request: Number(row.requestNumber || 0) });
+    const status = Number(header.recordset[0].status);
+    if (![0, 1].includes(status)) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'El repaletizaje ya está anulado.');
+    const request = () => new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod)
+      .input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum);
+    const dispatched = await request().query(`SELECT TOP 1 r.REP0Fol folio FROM REPALETIZAJE1 r
+      JOIN SOLICITUDES2 s WITH (UPDLOCK,HOLDLOCK) ON s.EmpCod=r.EmpCod AND s.TempCod=r.TempCod AND s.Sol2Folio=r.REP0Fol
+      WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REPNum=@RepNum AND s.Sol2Dispo=1;`);
+    if (dispatched.recordset.length) throw new RepaletizajeError(409, 'FOLIO_DISPATCHED', 'El repaletizaje contiene un folio despachado.');
+    if (status === 1) {
+      await request().query(`
+        SELECT d.REP0Fol folio,d.Rep1Corr corr,SUM(d.REP1CajasRep) cajas,
+          SUM(CAST(d.REP1CajasRep * (ISNULL(e.EnvPeso,0)-ISNULL(e.EnvDestare,0)) AS money)) kilos
+        INTO #mov FROM REPALETIZAJE2 d LEFT JOIN ENVCAT e ON e.EmpCod=d.EmpCod AND e.EnvCod=d.REP1Env
+        WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum GROUP BY d.REP0Fol,d.Rep1Corr;
+        UPDATE s SET Sol3CajasRep=ISNULL(Sol3CajasRep,0)-m.cajas,Sol3CajasDes=ISNULL(Sol3CajasDes,0)-m.cajas,
+          Sol3KilosRep=ISNULL(Sol3KilosRep,0)-m.kilos,Sol3KilosDes=ISNULL(Sol3KilosDes,0)-m.kilos
+        FROM SOLICITUDES3 s JOIN #mov m ON m.folio=s.Sol2Folio AND m.corr=s.Sol3Corr
+        WHERE s.EmpCod=@EmpCod AND s.TempCod=@TempCod AND s.SolNum>0;
+        DELETE s FROM SOLICITUDES3 s JOIN #mov m ON m.folio=s.Sol2Folio AND m.corr=s.Sol3Corr
+        WHERE s.EmpCod=@EmpCod AND s.TempCod=@TempCod AND s.SolNum>0 AND s.Sol3Cajas=0 AND s.Sol3CajasDes=0;
+        UPDATE s SET Sol2CajasREP=ISNULL(Sol2CajasREP,0)-r.REP0CajasR,Sol2KilosRep=0,
+          Sol2CajasDes=ISNULL(Sol2CajasDes,0)-r.REP0CajasR,Sol2KilosDes=ISNULL(Sol2KilosDes,0)-ISNULL(m.kilos,0)
+        FROM SOLICITUDES2 s JOIN REPALETIZAJE1 r ON r.EmpCod=s.EmpCod AND r.TempCod=s.TempCod AND r.REP0Fol=s.Sol2Folio
+        LEFT JOIN (SELECT folio,SUM(kilos) kilos FROM #mov GROUP BY folio) m ON m.folio=r.REP0Fol
+        WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REPNum=@RepNum AND s.SolNum>0;
+        DELETE s FROM SOLICITUDES2 s JOIN REPALETIZAJE1 r ON r.EmpCod=s.EmpCod AND r.TempCod=s.TempCod AND r.REP0Fol=s.Sol2Folio
+        WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REPNum=@RepNum AND s.SolNum>0 AND s.Sol2Cajas=0 AND s.Sol2CajasDes=0
+          AND NOT EXISTS (SELECT 1 FROM SOLICITUDES3 d WHERE d.EmpCod=s.EmpCod AND d.TempCod=s.TempCod AND d.SolNum=s.SolNum AND d.Sol2Folio=s.Sol2Folio);
+        DROP TABLE #mov;`);
     }
-    for (const bucket of grouped.values()) {
-      const source = await new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('Request', sql.Decimal(10, 0), bucket.request).input('Folio', sql.Char(10), bucket.folio).query('SELECT TOP 1 Sol2Dispo FROM SOLICITUDES2 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND SolNum=@Request AND Sol2Folio=@Folio;');
-      if (source.recordset[0] && Number(source.recordset[0].Sol2Dispo || 0) !== 0) throw new RepaletizajeError(409, 'FOLIO_DISPATCHED', `El folio ${bucket.folio} ya fue despachado y no puede anularse.`);
-    }
-    await new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).query('UPDATE REPALETIZAJE SET REPEstado=5 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum; DELETE FROM PS_SALREP02 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSRM_Repa=@RepNum; DELETE FROM PS_SALREP01 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_NREp=@RepNum;');
+    await request().query(`DELETE FROM REPALETIZAJE2 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;
+      DELETE FROM REPALETIZAJE1 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;`);
+    await request().query('UPDATE REPALETIZAJE SET REPEstado=5 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum; DELETE FROM PS_SALREP02 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSRM_Repa=@RepNum; DELETE FROM PS_SALREP01 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND PSR_NREp=@RepNum;');
     await transaction.commit();
     return { repNum, status: 5 };
   } catch (error) {
@@ -1794,29 +1576,28 @@ const generateRepaletizajeArchive = async (empCod, repNumValue) => {
   if (Number(detail.header.status) !== 1 || !detail.header.repNumF) throw new RepaletizajeError(409, 'NOT_FINALIZED', 'El repaletizaje debe estar finalizado para generar el archivo.');
   const pool = await getPool();
   const result = await pool.request().input('EmpCod', sql.SmallInt, empCod).query('SELECT TOP 1 PAR1Valor1 plantCode FROM PARAMGE1 WHERE EmpCod=@EmpCod AND PARCod=20 AND PAR1Cod=30;');
-  const plant = trim(result.recordset[0]?.plantCode) || String(empCod);
-  // ArchiRepa writes the plant code followed by the number of folios. The
-  // repaletizaje number travels in each application line only through the
-  // source request/folio data, not in this header line.
-  const lines = [`${plant}${detail.folios.length}`];
-  for (const folio of detail.folios) {
-    const movements = detail.movements.filter((row) => trim(row.folio) === trim(folio.folio));
-    const request = folio.requestNumber || '';
-    const date = detail.header.date ? detail.header.date.replaceAll('-', '') : '';
-    const boxes = folio.discountedBoxes || 0;
-    const action = Number(folio.originalBoxes || 0) === 0 ? 'A' : Number(boxes) === 0 ? 'E' : 'M';
-    const species = folio.speciesCode || 0;
-    if (movements.length) {
-      movements.forEach((movement) => {
-        const movementBoxes = Number(movement.repalletizedBoxes || boxes || 0);
-        lines.push(`${action}${request}${folio.folio}${movementBoxes}${species}0${date}`);
-      });
-    } else {
-      lines.push(`${action}${request}${folio.folio}${boxes}${species}0${date}`);
+  return formatRepaletizajeArchive(detail, result.recordset[0]?.plantCode);
+};
+
+const formatRepaletizajeArchive = (detail, plantCode) => {
+  const digits = (value, width) => {
+    const number = Number(value ?? 0);
+    if (!Number.isSafeInteger(number) || number < 0 || String(number).length > width) {
+      throw new RepaletizajeError(409, 'INVALID_REP_FIELD', 'Un valor excede el formato numérico del archivo REP.');
     }
+    return String(number).padStart(width, '0');
+  };
+  const plant = digits(plantCode, 4);
+  const lines = [plant + digits(detail.folios.length, 4)];
+  for (const folio of detail.folios) {
+    const action = !Number(folio.originalBoxes) ? 'A' : !Number(folio.discountedBoxes) ? 'E' : 'M';
+    const first = detail.movements.find((row) => trim(row.folio) === trim(folio.folio));
+    const boxes = action === 'E' ? first?.originalBoxes : folio.discountedBoxes;
+    lines.push(action + digits(folio.inspectionNumber, 5) + digits(folio.folio, 10) + digits(boxes, 4)
+      + digits(folio.sagSpecies, 8) + digits(folio.destination, 3) + (folio.inspectionDate || '00000000'));
   }
   lines.push('&&');
-  return { filename: `${plant}${detail.header.repNumF}.REP`, content: Buffer.from(`${lines.join('\r\n')}\r\n`, 'latin1') };
+  return { filename: plant + digits(detail.header.repNumF, 5) + '.REP', content: Buffer.from(lines.join('\r\n') + '\r\n', 'latin1') };
 };
 
 module.exports = {
@@ -1828,6 +1609,7 @@ module.exports = {
   listRepaletizajes,
   listRepaletizajeFolios,
   editorData,
+  searchAuthorizedBy,
   getAddSource: addSource,
   checkNewFolio,
   getSourceFolio,
@@ -1843,11 +1625,11 @@ module.exports = {
   annulRepaletizaje,
   generateRepaletizajePdf,
   generateRepaletizajeArchive,
+  formatRepaletizajeArchive,
   normalizeSavePayload,
   normalizeNewFolioPayload,
   normalizeLowerPayload,
   normalizeRaisePayload,
   applyPendingLowerAdjustments,
-  mergeRaisePoolAvailability,
   buildRaiseDetails
 };

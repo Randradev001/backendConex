@@ -401,6 +401,29 @@ const catalogos = {
       MAPlaActivo: { type: 'int', choices: [0, 1], insertDefault: 1 }
     }
   },
+  danosRecepcion: {
+    table: 'MAdanos',
+    gxLevel: 1,
+    parentTable: 'ESPECIES',
+    parentKey: ['EmpCod', 'Especod'],
+    requiresEmpCod: true,
+    primaryKey: ['EmpCod', 'Especod', 'MADanCod'],
+    columns: ['EmpCod', 'Especod', 'MADanCod', 'MADanDes', 'MADanOrden', 'MADanActivo'],
+    orderBy: ['Especod', 'MADanOrden', 'MADanCod'],
+    filters: [{ param: 'Especod', column: 'Especod', type: 'int', required: true }],
+    searchColumns: ['MADanCod', 'MADanDes'],
+    fields: {
+      EmpCod: { type: 'int', required: true, min: 1 },
+      Especod: { type: 'int', required: true, min: 1 },
+      MADanCod: { type: 'int', required: true, min: 1, max: 32767 },
+      MADanDes: { type: 'text', length: 60, required: true },
+      MADanOrden: { type: 'int', required: true, min: 1, max: 32767 },
+      MADanActivo: { type: 'int', choices: [0, 1], insertDefault: 1 },
+      MADanLoginC: { type: 'text', length: 10, serverValueOnInsert: 'contextLogin', serverManaged: true }
+    },
+    updateAudit: { login: 'MADanLoginUPD', date: 'MADanFecUPD' },
+    deleteDependencies: [{ table: 'CALRECEPDANO', fields: ['EmpCod', 'Especod', 'MADanCod'] }]
+  },
   coloresRecepcion: {
     table: 'MAColores',
     gxLevel: 1,
@@ -1550,9 +1573,16 @@ const updateCatalog = (catalogName) => async (req, res) => {
         .query('UPDATE TEMP01 SET TempActiva=0 WHERE EmpCod=@activeEmpCod AND TempActiva=1;');
     }
 
+    const updateAssignments = updateColumns.map((column) => `${quoteName(getDbColumn(config, column))} = @${column}`);
+    if (config.updateAudit) {
+      request.input('auditLogin', sql.VarChar(10), req.context?.login || 'MIGRACION');
+      updateAssignments.push(`${quoteName(config.updateAudit.login)} = @auditLogin`);
+      updateAssignments.push(`${quoteName(config.updateAudit.date)} = GETDATE()`);
+    }
+
     const query = `
       UPDATE ${quoteName(config.table)}
-      SET ${updateColumns.map((column) => `${quoteName(getDbColumn(config, column))} = @${column}`).join(', ')}
+      SET ${updateAssignments.join(', ')}
       WHERE ${config.primaryKey.map((column) => `${quoteName(getDbColumn(config, column))} = @key_${column}`).join(' AND ')}
     `;
 
@@ -1760,6 +1790,10 @@ module.exports = {
   insertPlagaRecepcion: insertCatalog('plagasRecepcion'),
   updatePlagaRecepcion: updateCatalog('plagasRecepcion'),
   deletePlagaRecepcion: deleteCatalog('plagasRecepcion'),
+  listDanosRecepcion: listCatalog('danosRecepcion'),
+  insertDanoRecepcion: insertCatalog('danosRecepcion'),
+  updateDanoRecepcion: updateCatalog('danosRecepcion'),
+  deleteDanoRecepcion: deleteCatalog('danosRecepcion'),
   listColoresRecepcion: listCatalog('coloresRecepcion'),
   insertColorRecepcion: insertCatalog('coloresRecepcion'),
   updateColorRecepcion: updateCatalog('coloresRecepcion'),

@@ -10,10 +10,22 @@ const date = (value) => {
 const num = (value) => Number(value || 0).toLocaleString('es-CL');
 const sagLogoPath = path.join(__dirname, '../../img/sag-logo.png');
 
+const groupFoliosBySpecies = (folios = []) => {
+  const groups = new Map();
+  for (const folio of folios) {
+    const code = clean(folio.speciesCode);
+    const name = clean(folio.speciesName);
+    const key = code || name.toLocaleUpperCase('es-CL');
+    if (!groups.has(key)) groups.set(key, { name: name || code, folios: [] });
+    groups.get(key).folios.push(folio);
+  }
+  return [...groups.values()];
+};
+
 // RepaV2 is a monochrome, letter-sized portrait report.  The coordinates keep
 // the legacy order and labels while allowing the web backend to generate it
 // without relying on the browser print dialog.
-const renderRepaletizajePdf = ({ header, folios, movements }) => new Promise((resolve, reject) => {
+const renderRepaletizajePdf = ({ header, folios }) => new Promise((resolve, reject) => {
   const doc = new PDFDocument({
     size: 'LETTER',
     layout: 'portrait',
@@ -31,12 +43,12 @@ const renderRepaletizajePdf = ({ header, folios, movements }) => new Promise((re
   const right = left + width;
   const pageBottom = doc.page.height - 34;
   const signatureLineY = pageBottom - 62;
-  const speciesName = (folios || []).map((item) => item.speciesName || item.speciesCode).filter(Boolean).join(', ');
+  const speciesGroups = groupFoliosBySpecies(folios);
   let y = 16;
 
   const line = (x1, y1, x2, y2, weight = 0.6) => doc.strokeColor(black).lineWidth(weight).moveTo(x1, y1).lineTo(x2, y2).stroke();
   const text = (value, x, top, size = 8, options = {}) => doc.fillColor(black).font(options.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size).text(clean(value) || '-', x, top, { lineBreak: false, ...options });
-  const headerBlock = (continuation = false) => {
+  const headerBlock = (speciesName, continuation = false) => {
     doc.image(sagLogoPath, left, y + 2, { fit: [63, 58], align: 'left', valign: 'top' });
     text(`REPALETIZAJE N° ${clean(header.repNumF || header.repNum)}`, left + 75, y + 4, 13, { bold: true });
     text('NOMBRE PLANTA O CENTRO:', left + 75, y + 26, 8, { bold: true });
@@ -74,13 +86,12 @@ const renderRepaletizajePdf = ({ header, folios, movements }) => new Promise((re
     });
     y += height;
   };
-  const drawRow = (folio) => {
-    const rows = movements.filter((row) => clean(row.folio) === clean(folio.folio));
+  const drawRow = (folio, speciesName) => {
     const activity = Number(folio.actionType) === 1 ? 'REPALETIZAJE' : 'INSPECCION';
-    const rowValues = [activity, folio.requestNumber, folio.originalBoxes ? folio.folio : '0', num(folio.originalBoxes), folio.folio, num(folio.discountedBoxes || folio.repalletizedBoxes)];
+    const rowValues = [activity, folio.inspectionNumber || 0, folio.originalBoxes ? folio.folio : '0', num(folio.originalBoxes), folio.discountedBoxes ? folio.folio : '0', num(folio.discountedBoxes)];
     const height = 19;
     if (y + height > pageBottom - 110) {
-      doc.addPage(); y = 36; headerBlock(true); drawTableHeader();
+      doc.addPage(); y = 36; headerBlock(speciesName, true); drawTableHeader();
     }
     let x = left;
     doc.rect(left, y, width, height).stroke(black);
@@ -91,43 +102,46 @@ const renderRepaletizajePdf = ({ header, folios, movements }) => new Promise((re
       if (x < right - 0.5) line(x, y, x, y + height);
     });
     y += height;
-    if (!rows.length) return;
   };
 
-  headerBlock();
-  drawTableHeader();
-  (folios || []).forEach(drawRow);
-  if (y + 136 > signatureLineY - 18) {
-    doc.addPage();
-    y = 36;
-    headerBlock(true);
+  for (const [index, group] of (speciesGroups.length ? speciesGroups : [{ name: '', folios: [] }]).entries()) {
+    if (index > 0) {
+      doc.addPage();
+      y = 36;
+    }
+    headerBlock(group.name);
+    drawTableHeader();
+    group.folios.forEach((folio) => drawRow(folio, group.name));
+    if (y + 136 > signatureLineY - 18) {
+      doc.addPage();
+      y = 36;
+      headerBlock(group.name, true);
+    }
+    y += 20;
+    line(left, y, right, y, 0.9);
+    const originalTotal = group.folios.reduce((sum, item) => sum + Number(item.originalBoxes || 0), 0);
+    const destinationTotal = group.folios.reduce((sum, item) => sum + Number(item.discountedBoxes || 0), 0);
+    text('TOTAL', left, y + 2, 7, { bold: true });
+    text(num(originalTotal), left + 272, y + 2, 7, { width: 88, align: 'center' });
+    text(num(destinationTotal), right - 82, y + 2, 7, { width: 82, align: 'center' });
+    const statusY = y + 16;
+    text('APROBADO', left + 144, statusY, 8, { bold: true });
+    doc.rect(left + 207, statusY - 4, 24, 16).stroke(black);
+    text('RECHAZADO', left + 265, statusY, 8, { bold: true });
+    doc.rect(left + 352, statusY - 4, 24, 16).stroke(black);
+    text('OBSERVACIONES:', left, y + 45, 8, { bold: true });
+    doc.rect(left, y + 61, width, 58).stroke(black);
+    text('Cajas que pierden Condicion', left + 8, y + 67, 8, { bold: true });
+    text(num(originalTotal - destinationTotal), left + 120, y + 67, 8);
+    line(left + 40, signatureLineY, left + 220, signatureLineY);
+    line(right - 220, signatureLineY, right - 40, signatureLineY);
+    text(header.authorizedBy, left + 40, signatureLineY - 18, 7, { width: 180, align: 'center' });
+    text('NOMBRE Y FIRMA', left + 40, signatureLineY + 7, 7, { bold: true, width: 180, align: 'center' });
+    text('CONTRAPARTE PROFESIONAL O', left + 40, signatureLineY + 15, 7, { bold: true, width: 180, align: 'center' });
+    text('CONTRAPARTE TECNICA', left + 40, signatureLineY + 23, 7, { bold: true, width: 180, align: 'center' });
+    text('NOMBRE, FIRMA Y CARGO', right - 220, signatureLineY + 7, 7, { bold: true, width: 180, align: 'center' });
+    text('DE QUIEN RESUELVE', right - 220, signatureLineY + 15, 7, { bold: true, width: 180, align: 'center' });
   }
-  y += 20;
-  line(left, y, right, y, 0.9);
-  const originalTotal = (folios || []).reduce((sum, item) => sum + Number(item.originalBoxes || 0), 0);
-  const destinationTotal = (folios || []).reduce((sum, item) => sum + Number(item.discountedBoxes || item.repalletizedBoxes || 0), 0);
-  const statusY = y + 16;
-  text('APROBADO', left + 144, statusY, 8, { bold: true });
-  doc.rect(left + 207, statusY - 4, 24, 16).stroke(black);
-  text('RECHAZADO', left + 265, statusY, 8, { bold: true });
-  doc.rect(left + 352, statusY - 4, 24, 16).stroke(black);
-  text('OBSERVACIONES:', left, y + 45, 8, { bold: true });
-  doc.rect(left, y + 61, width, 58).stroke(black);
-  text('Cajas que pierden Condicion', left + 8, y + 67, 8, { bold: true });
-  text(num(Math.max(0, originalTotal - destinationTotal)), left + 120, y + 67, 8);
-  line(left + 40, signatureLineY, left + 220, signatureLineY);
-  line(right - 220, signatureLineY, right - 40, signatureLineY);
-  text(header.authorizedBy, left + 40, signatureLineY - 18, 7, { width: 180, align: 'center' });
-  text('NOMBRE Y FIRMA', left + 40, signatureLineY + 7, 7, { bold: true, width: 180, align: 'center' });
-  text('CONTRAPARTE PROFESIONAL O', left + 40, signatureLineY + 15, 7, { bold: true, width: 180, align: 'center' });
-  text('CONTRAPARTE TECNICA', left + 40, signatureLineY + 23, 7, { bold: true, width: 180, align: 'center' });
-  text('NOMBRE, FIRMA Y CARGO', right - 220, signatureLineY + 7, 7, { bold: true, width: 180, align: 'center' });
-  text('DE QUIEN RESUELVE', right - 220, signatureLineY + 15, 7, { bold: true, width: 180, align: 'center' });
-  const footerTotalsY = signatureLineY + 43;
-  text('TOTAL CAJAS ORIGINAL', right - 230, footerTotalsY, 7.5, { bold: true, width: 180, align: 'right' });
-  text(num(originalTotal), right - 42, footerTotalsY, 7.5, { bold: true, width: 42, align: 'right' });
-  text('TOTAL CAJAS REPALETIZADAS', right - 230, footerTotalsY + 10, 7.5, { bold: true, width: 180, align: 'right' });
-  text(num(destinationTotal), right - 42, footerTotalsY + 10, 7.5, { bold: true, width: 42, align: 'right' });
   const pages = doc.bufferedPageRange();
   if (pages.count > 1) {
     for (let index = 0; index < pages.count; index += 1) {
@@ -138,4 +152,4 @@ const renderRepaletizajePdf = ({ header, folios, movements }) => new Promise((re
   doc.end();
 });
 
-module.exports = { renderRepaletizajePdf };
+module.exports = { renderRepaletizajePdf, groupFoliosBySpecies };

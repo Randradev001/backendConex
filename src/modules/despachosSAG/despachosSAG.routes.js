@@ -92,8 +92,13 @@ router.put(
 router.post(
   "/despachos/:dorNum/finalizar",
   run(async (req, res) =>
-    res.json(await service.finalizarDespacho(req.context.empCod, req.params.dorNum, req.query.type || req.body?.dorTipPlani || 1)),
+    res.json(await service.finalizarDespacho(req.context.empCod, req.params.dorNum, req.query.type || req.body?.dorTipPlani || 1, { expectedPlanillaNumber: req.body?.expectedPlanillaNumber })),
   ),
+);
+
+router.get(
+  "/despachos/:dorNum/proximo-folio-sag",
+  run(async (req, res) => res.json(await service.previewPlanillaSAG(req.context.empCod, req.params.dorNum))),
 );
 
 router.delete(
