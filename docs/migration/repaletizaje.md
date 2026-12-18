@@ -37,8 +37,11 @@ WorkPanel de fruta inspeccionada no los invoca.
 - **Quitar.** RepEliFol libera los movimientos pendientes del folio. Una reserva
   que ya tiene cajas ocupadas impide quitar el origen.
 - **Finalizar.** FinRepa aplica cantidades por correlativo a SOLICITUDES3 y
-  totales por folio a SOLICITUDES2. Calcula kilos con peso de envase menos tara,
-  cambia a estado 1 y asigna el correlativo REPA.
+  totales por folio a SOLICITUDES2. CONEX calcula `Sol2KilosDes` y
+  `Sol3KilosDes` con `REP1CajasRep * (COALESCE(EnvPesoSag, EnvPeso) - EnvDestare)`,
+  igual que el ingreso de tarjas; `EnvPeso` solo respalda un peso SAG nulo.
+  Persiste el importe aplicado en `REP1KilosRep`, cambia a estado 1 y asigna
+  el correlativo REPA. El XPZ original usaba `EnvPeso - EnvDestare`.
 - **Ventana de pallet.** El XPZ también contiene `FinRepa_RF`, que suma el
   movimiento a `FOLIOSPROC1.FP2Cajas`, conserva la cantidad previa en
   `Fp2CajasO` y fija `FP2CajasRep` al crear un detalle nuevo. CONEX aplica
@@ -47,12 +50,16 @@ WorkPanel de fruta inspeccionada no los invoca.
   La ventana de impresión usa `SOLICITUDES2/3` para presentar el saldo de
   folios procesados afectados por repaletizajes históricos que se finalizaron
   antes de esta sincronización.
-  `database/20261218_repaletizaje_ventana_sync.sql` marca los nuevos cierres
-  con `REPImpresionSync=1`; al anular solo se revierten en `FOLIOSPROC1` los
-  cierres que CONEX sincronizó.
+  `database/20261218_repaletizaje_ventana_sync.sql` agrega
+  `REPImpresionSync`. El backend comprueba su existencia antes de sincronizar
+  `FOLIOSPROC1`; en una base sin esa migración finaliza sobre `SOLICITUDES2/3`
+  y la ventana sigue mostrando el saldo vigente. Al anular solo se revierten
+  en `FOLIOSPROC1` los cierres que CONEX marcó como sincronizados.
 - **Anular.** Se bloquea la operación si un folio fue despachado. En un
-  documento finalizado se revierten los saldos por folio y correlativo. En uno
-  en proceso solo se liberan movimientos pendientes. La cabecera queda en
+  documento finalizado se revierten los saldos por folio y correlativo usando
+  `REP1KilosRep`. Para cierres históricos sin kilos persistidos se usa el
+  cálculo antiguo con `EnvPeso`. En un documento en proceso solo se liberan
+  movimientos pendientes. La cabecera queda en
   estado 5 y se retiran sus niveles dependientes en la misma transacción.
 - **Salidas.** RepaV2 distingue folio original y de salida, informa los totales
   y muestra el número visible de inspección. Agrupa los folios por especie,

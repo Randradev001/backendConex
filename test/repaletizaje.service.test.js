@@ -172,14 +172,15 @@ test('Bajar cajas bloquea un detalle con movimiento positivo pendiente como en e
   assert.equal(adjusted[0].lowerableBoxes, 0);
 });
 
-test('Finalizar replica FinRepa para un folio nuevo creando SOLICITUDES2 y SOLICITUDES3', async () => {
+test('Finalizar funciona sin la columna de sincronización y conserva el saldo para la ventana', async () => {
   const statements = [];
   const responses = [
     { recordset: [{ tempCod: '2026-2027' }] },
     { recordset: [{ status: 0 }] },
+    { recordset: [{ available: 0 }] },
     { recordset: [{ folio: '0000009999', requestNumber: 32, species: 7, repalletizedBoxes: 4, heightCode: 2, baseCode: 1, actionType: 1 }] },
-    { recordset: [{ REP0Fol: '0000009999', requestNumber: 32, species: 7, repalletizedBoxes: 4, actionType: 1, Rep1Corr: 1, REP1FecPro: '2026-10-15', REP1Espe: 7, REP1Var: 12, REP1Prod: 'CSG-1', REP1Env: 5, REP1Cat: 2, REP1Cal: '00J', REP1CajasRep: 4 }] },
-    { recordset: [{ weight: 5, tare: 1 }] },
+    { recordset: [{ REP0Fol: '0000009999', requestNumber: 32, species: 7, repalletizedBoxes: 4, actionType: 1, Rep1Corr: 1, Rep1Mov: 1, REP1FecPro: '2026-10-15', REP1Espe: 7, REP1Var: 12, REP1Prod: 'CSG-1', REP1Env: 5, REP1Cat: 2, REP1Cal: '00J', REP1CajasRep: 4 }] },
+    { recordset: [{ weight: 3.5, tare: 1 }] },
     { recordset: [] },
     { recordset: [] },
     { recordset: [] },
@@ -219,9 +220,12 @@ test('Finalizar replica FinRepa para un folio nuevo creando SOLICITUDES2 y SOLIC
   assert.equal(transaction.rolledBack, undefined);
   assert.equal(statements.filter(({ query }) => /INSERT INTO SOLICITUDES3/i.test(query)).length, 1);
   assert.equal(statements.filter(({ query }) => /INSERT INTO SOLICITUDES2/i.test(query)).length, 1);
-  assert.equal(statements.filter(({ query }) => /INSERT INTO FOLIOSPROC1/i.test(query)).length, 1);
-  assert.equal(statements.find(({ query }) => /INSERT INTO FOLIOSPROC1/i.test(query)).inputs.Boxes, 4);
-  assert.match(statements.find(({ query }) => /UPDATE REPALETIZAJE SET/i.test(query)).query, /REPEstado=1,REPNumF=@RepNumF,REPImpresionSync=1/);
+  assert.match(statements.find(({ query }) => /FROM ENVCAT/i.test(query)).query, /COALESCE\(EnvPesoSag,EnvPeso,0\)/);
+  assert.equal(statements.find(({ query }) => /UPDATE REPALETIZAJE2 SET REP1KilosRep/i.test(query)).inputs.Kilos, 10);
+  assert.equal(statements.find(({ query }) => /INSERT INTO SOLICITUDES2/i.test(query)).inputs.Kilos, 10);
+  assert.equal(statements.find(({ query }) => /INSERT INTO SOLICITUDES3/i.test(query)).inputs.Kilos, 10);
+  assert.equal(statements.filter(({ query }) => /INSERT INTO FOLIOSPROC1/i.test(query)).length, 0);
+  assert.match(statements.find(({ query }) => /UPDATE REPALETIZAJE SET/i.test(query)).query, /REPEstado=1,REPNumF=@RepNumF WHERE/);
   assert.equal(statements.some(({ query }) => /DELETE FROM PS_SALREP/i.test(query)), false);
 });
 
@@ -230,9 +234,11 @@ test('Finalizar lleva una baja de 134 cajas al folio procesado para reimprimir 2
   const responses = [
     { recordset: [{ tempCod: '2026-2027' }] },
     { recordset: [{ status: 0 }] },
+    { recordset: [{ available: 1 }] },
     { recordset: [{ folio: '0000000384', requestNumber: 32, species: 1, repalletizedBoxes: -134, heightCode: 2, baseCode: 1 }] },
-    { recordset: [{ REP0Fol: '0000000384', Rep1Corr: 1, REP1Espe: 1, REP1Var: 12, REP1Prod: 'P00001', REP1Env: 5, REP1Cat: 2, REP1Cal: '00J', REP1CajasRep: -134 }] },
-    { recordset: [{ weight: 5, tare: 1 }] },
+    { recordset: [{ REP0Fol: '0000000384', Rep1Corr: 1, Rep1Mov: 1, REP1Espe: 1, REP1Var: 12, REP1Prod: 'P00001', REP1Env: 5, REP1Cat: 2, REP1Cal: '00J', REP1CajasRep: -134 }] },
+    { recordset: [{ weight: 2.5, tare: 0 }] },
+    { recordset: [] },
     { recordset: [{ SolNum: 32 }] },
     { recordset: [] },
     { recordset: [{ SolNum: 32 }] },
@@ -261,7 +267,8 @@ test('Finalizar lleva una baja de 134 cajas al folio procesado para reimprimir 2
 
   const processed = statements.find(({ query }) => /UPDATE FOLIOSPROC1 SET/i.test(query));
   assert.equal(processed.inputs.Boxes, -134);
-  assert.equal(processed.inputs.Kilos, -536);
+  assert.equal(processed.inputs.Kilos, -335);
+  assert.equal(statements.find(({ query }) => /UPDATE SOLICITUDES2 SET/i.test(query)).inputs.Kilos, -335);
   assert.match(processed.query, /FP2Cajas=ISNULL\(FP2Cajas,0\)\+@Boxes/);
   assert.match(processed.query, /Fp2CajasO=CASE WHEN/);
   assert.equal(transaction.committed, true);

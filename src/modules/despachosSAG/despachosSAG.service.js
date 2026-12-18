@@ -1172,19 +1172,34 @@ const updateDespacho = async (
     const current = await requestFactory(transaction)
       .input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod)
       .input("DorTipPlani", sql.SmallInt, input.dorTipPlani).input("DORNum", sql.Decimal(10, 0), dorNum)
-      .query("SELECT TOP 1 DorEstado FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;");
+      .query("SELECT TOP 1 DorEstado,DORNumf FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;");
     if (!current.recordset?.length) throw new DespachosSAGError(404, "DESPACHO_NOT_FOUND", "El despacho no existe en la temporada activa.");
     if (Number(current.recordset[0].DorEstado) === 5) throw new DespachosSAGError(409, "DESPACHO_VOID", "No se puede modificar un despacho Nulo.");
     if (input.dorTipPlani !== 1 && Number(current.recordset[0].DorEstado) !== 0) throw new DespachosSAGError(409, "DESPACHO_LOCKED", "No se puede modificar un despacho Finalizado.");
+    const planillaProvided = Object.prototype.hasOwnProperty.call(payload, "dorNumf");
+    const planilla = input.dorTipPlani === 1 && Number(current.recordset[0].DorEstado) === 1 && planillaProvided
+      ? integer(payload.dorNumf, "El N° de planilla SAG", { min: 1, max: 9999999999 })
+      : null;
+    if (planillaProvided && input.dorTipPlani === 1 && Number(current.recordset[0].DorEstado) === 1 && planilla === null)
+      throw new DespachosSAGError(400, "VALIDATION_ERROR", "El N° de planilla SAG es obligatorio.");
+    const planillaChanged = planilla !== null && planilla !== Number(current.recordset[0].DORNumf);
+    if (planillaChanged) {
+      const used = await requestFactory(transaction)
+        .input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod)
+        .input("DORNum", sql.Decimal(10, 0), dorNum).input("Planilla", sql.Decimal(10, 0), planilla)
+        .query("SELECT TOP 1 DORNum FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=1 AND DORNumf=@Planilla AND DORNum<>@DORNum AND DorEstado<>5;");
+      if (used.recordset?.length) throw new DespachosSAGError(409, "PLANILLA_SAG_IN_USE", "El N° de planilla SAG ya está asignado a otro despacho de la temporada.");
+    }
     const catalogs = await resolveDespachoCatalogs(requestFactory, transaction, empCod, input);
     const update = requestFactory(transaction);
     writeDespachoHeader(update, input, catalogs, { empCod, tempCod, dorNum, login });
+    if (planillaChanged) update.input("Planilla", sql.Decimal(10, 0), planilla);
     await update.query(`
       UPDATE DESORIGEN SET DorFecha=@DorFecha,DorPuertoE=@DorPuertoE,DorNPuertoE=@DorNPuertoE,DorNguia=@DorNguia,DorTipoTrans=@DorTipoTrans,
         DorPatente=@DorPatente,DorNSellos=@DorNSellos,DorUbicacion=@DorUbicacion,DorPuertoD=@DorPuertoD,DorNpuertoD=@DorNpuertoD,
         DestCod=@DestCod,DestNom=@DestNom,ConsCod=@ConsCod,ConsNom=@ConsNom,AgeCod=@AgeCod,AgeNom=@AgeNom,Agerut=@Agerut,AgeDv=@AgeDv,
         ExpCod=@ExpCod,ExpNom=@ExpNom,ExpRut=@ExpRut,ExpDv=@ExpDv,DorNave=@DorNave,DorObs1=@DorObs1,DACod=@DACod,DANombre=@DANombre,
-        Dortrata=@Dortrata,DorTrata2=@DorTrata2,Dortrata3=@Dortrata3,DorCodTrata=@DorCodTrata,DorContenedor=@DorContenedor,DorTipoD=@DorTipoD,DorPalBin=@DorPalBin
+        Dortrata=@Dortrata,DorTrata2=@DorTrata2,Dortrata3=@Dortrata3,DorCodTrata=@DorCodTrata,DorContenedor=@DorContenedor,DorTipoD=@DorTipoD,DorPalBin=@DorPalBin${planillaChanged ? ",DORNumf=@Planilla" : ""}
       WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;
     `);
     await transaction.commit();

@@ -142,9 +142,11 @@ test("normaliza la cabecera de DesOrigen sin aceptar la empresa desde la pantall
   assert.equal(despachoTypeLabel(3), "Muestreo");
 });
 
-test("alta y modificación SAG no aceptan N° Planilla y permiten modificar el finalizado", async () => {
+test("la planilla SAG se asigna al finalizar y puede corregirse al modificar un finalizado", async () => {
   const writes = [];
+  const correlatives = [];
   let currentStatus = 1;
+  let planillaInUse = false;
   const transaction = { async begin() {}, async commit() {}, async rollback() {} };
   const detailPool = {
     request: () => ({
@@ -161,21 +163,31 @@ test("alta y modificación SAG no aceptan N° Planilla y permiten modificar el f
     async query(statement) {
       if (/FROM TEMP01 WITH/.test(statement)) return { recordset: [{ tempCod: "2017-2018" }] };
       if (/FROM PUERTOS WHERE PuCod=@Embark/.test(statement)) return { recordsets: [[{ isNational: 1 }], [], [], [], [], [], []] };
-      if (/SELECT TOP 1 DorEstado FROM DESORIGEN/.test(statement)) return { recordset: [{ DorEstado: currentStatus }] };
+      if (/SELECT TOP 1 DorEstado,DORNumf FROM DESORIGEN/.test(statement)) return { recordset: [{ DorEstado: currentStatus, DORNumf: 18 }] };
+      if (/DORNumf=@Planilla AND DORNum<>@DORNum/.test(statement)) return { recordset: planillaInUse ? [{ DORNum: 45 }] : [] };
       writes.push({ statement, params: { ...this.params } });
       return { rowsAffected: [1] };
     },
   });
-  const options = { poolProvider: async () => detailPool, transactionFactory: () => transaction, requestFactory, nextNumber: async () => 44 };
+  const options = { poolProvider: async () => detailPool, transactionFactory: () => transaction, requestFactory, nextNumber: async ({ code }) => { correlatives.push(code); return 44; } };
   const payload = { dorTipPlani: 1, dorFecha: "2026-10-07", dorPuertoE: 1, dorObs1: "Observación", dorNumf: 999 };
   await createDespacho(1, "USER", payload, options);
+  currentStatus = 0;
+  await updateDespacho(1, "USER", 44, payload, options);
+  currentStatus = 1;
   await updateDespacho(1, "USER", 44, payload, options);
   const insert = writes.find((call) => /INSERT INTO DESORIGEN/.test(call.statement));
-  const update = writes.find((call) => /UPDATE DESORIGEN SET DorFecha/.test(call.statement));
+  const updates = writes.filter((call) => /UPDATE DESORIGEN SET DorFecha/.test(call.statement));
   assert.match(insert.statement, /@DORNum,NULL,@DorFecha/);
-  assert.doesNotMatch(update.statement, /DORNumf/);
+  assert.doesNotMatch(updates[0].statement, /DORNumf/);
+  assert.match(updates[1].statement, /DORNumf=@Planilla/);
   assert.equal("DORNumf" in insert.params, false);
-  assert.equal("DORNumf" in update.params, false);
+  assert.equal(updates[1].params.Planilla, 999);
+  assert.deepEqual(correlatives, ["DESORINT"]);
+  assert.equal(writes.some((call) => /GenCor|DESPAORI/.test(call.statement)), false);
+  planillaInUse = true;
+  await assert.rejects(() => updateDespacho(1, "USER", 44, payload, options), (error) => error.code === "PLANILLA_SAG_IN_USE");
+  await assert.rejects(() => updateDespacho(1, "USER", 44, { ...payload, dorNumf: 0 }, options), (error) => error.code === "VALIDATION_ERROR");
   currentStatus = 5;
   await assert.rejects(() => updateDespacho(1, "USER", 44, payload, options), (error) => error.code === "DESPACHO_VOID");
   currentStatus = 1;

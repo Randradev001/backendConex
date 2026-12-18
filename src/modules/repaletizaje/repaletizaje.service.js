@@ -1424,6 +1424,14 @@ const syncProcessedFolioMovement = async (request, empCod, tempCod, folio, heade
     `);
 };
 
+const hasProcessedFolioSyncColumn = async (request) => {
+  const result = await request().query(`
+    SELECT CASE WHEN COL_LENGTH(N'dbo.REPALETIZAJE',N'REPImpresionSync') IS NULL
+      THEN 0 ELSE 1 END AS available;
+  `);
+  return Number(result.recordset[0]?.available || 0) === 1;
+};
+
 const finalizeRepaletizaje = async (
   empCod,
   repNumValue,
@@ -1445,6 +1453,7 @@ const finalizeRepaletizaje = async (
       .query('SELECT TOP 1 REPEstado status FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
     if (!header.recordset[0]) throw new RepaletizajeError(404, 'NOT_FOUND', 'El repaletizaje no existe.');
     if (Number(header.recordset[0].status) !== 0) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'El repaletizaje ya no está en proceso.');
+    const syncProcessedFolio = await hasProcessedFolioSyncColumn(request);
 
     // PFinRepa processes the REP0 (folio) level, not the temporary PS_SALREP
     // pool.  REP0CajasR is the quantity moved for the folio and is the value
@@ -1483,9 +1492,8 @@ const finalizeRepaletizaje = async (
       });
     }
 
-    // The generated procedure uses the REP1 weight subtype (EnvPeso) minus
-    // tare (EnvDestare), never the SAG display weight.  It also creates a
-    // detail row when the folio is new (RepAgregar).
+    // Use the same SAG net weight as folios procesados. Persist the applied
+    // kilos per movement so annulment can reverse the exact closing amount.
     for (const row of rows.recordset) {
       const folio = trim(row.REP0Fol);
       if (!grouped.has(folio)) {
@@ -1503,10 +1511,15 @@ const finalizeRepaletizaje = async (
       }
       const bucket = grouped.get(folio);
       const weight = await request().input('EmpCod', sql.SmallInt, empCod).input('Env', sql.SmallInt, row.REP1Env)
-        .query('SELECT TOP 1 COALESCE(EnvPeso,0) weight,COALESCE(EnvDestare,0) tare FROM ENVCAT WHERE EmpCod=@EmpCod AND EnvCod=@Env;');
+        .query('SELECT TOP 1 COALESCE(EnvPesoSag,EnvPeso,0) weight,COALESCE(EnvDestare,0) tare FROM ENVCAT WHERE EmpCod=@EmpCod AND EnvCod=@Env;');
       const factor = Number(weight.recordset[0]?.weight || 0) - Number(weight.recordset[0]?.tare || 0);
       const boxes = Number(row.REP1CajasRep || 0);
       const kilos = boxes * factor;
+      await request().input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod)
+        .input('RepNum', sql.Decimal(10, 0), repNum).input('Folio', sql.Char(10), folio)
+        .input('Corr', sql.SmallInt, row.Rep1Corr).input('Movement', sql.SmallInt, row.Rep1Mov)
+        .input('Kilos', sql.Money, kilos)
+        .query('UPDATE REPALETIZAJE2 SET REP1KilosRep=@Kilos WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum AND REP0Fol=@Folio AND Rep1Corr=@Corr AND Rep1Mov=@Movement;');
       bucket.kilos += kilos;
       bucket.rows.push({ ...row, kilos, boxes });
     }
@@ -1554,8 +1567,10 @@ const finalizeRepaletizaje = async (
 
       // FinRepa_RF conserva la cantidad previa y aplica cada movimiento a
       // FOLIOSPROC1; la ventana de pallet lee FP2Cajas desde esa tabla.
-      for (const row of bucket.rows) {
-        await syncProcessedFolioMovement(request, empCod, tempCod, bucket.folio, bucket, row);
+      if (syncProcessedFolio) {
+        for (const row of bucket.rows) {
+          await syncProcessedFolioMovement(request, empCod, tempCod, bucket.folio, bucket, row);
+        }
       }
     }
 
@@ -1563,7 +1578,9 @@ const finalizeRepaletizaje = async (
     // PFinRepa only changes the header.  The XPZ does not delete PS_SALREP01
     // or PS_SALREP02 here; those rows remain the audit trail of the movement.
     await request().input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('RepNumF', sql.Decimal(10, 0), repNumF)
-      .query('UPDATE REPALETIZAJE SET REPEstado=1,REPNumF=@RepNumF,REPImpresionSync=1 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
+      .query(syncProcessedFolio
+        ? 'UPDATE REPALETIZAJE SET REPEstado=1,REPNumF=@RepNumF,REPImpresionSync=1 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;'
+        : 'UPDATE REPALETIZAJE SET REPEstado=1,REPNumF=@RepNumF WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
     await transaction.commit();
     return { repNum, repNumF, status: 1 };
   } catch (error) {
@@ -1579,8 +1596,11 @@ const annulRepaletizaje = async (empCod, repNumValue) => {
   try {
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
     const tempCod = await activeSeason(new sql.Request(transaction), empCod);
+    const syncColumnAvailable = await hasProcessedFolioSyncColumn(() => new sql.Request(transaction));
     const header = await new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-      .query('SELECT TOP 1 REPEstado status,REPImpresionSync processedFolioSynced FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
+      .query(syncColumnAvailable
+        ? 'SELECT TOP 1 REPEstado status,REPImpresionSync processedFolioSynced FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;'
+        : 'SELECT TOP 1 REPEstado status,CAST(0 AS bit) processedFolioSynced FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
     if (!header.recordset[0]) throw new RepaletizajeError(404, 'NOT_FOUND', 'El repaletizaje no existe.');
     const status = Number(header.recordset[0].status);
     if (![0, 1].includes(status)) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'El repaletizaje ya está anulado.');
@@ -1593,7 +1613,8 @@ const annulRepaletizaje = async (empCod, repNumValue) => {
     if (status === 1) {
       await request().input('ProcessedFolioSynced', sql.Bit, Number(header.recordset[0].processedFolioSynced || 0)).query(`
         SELECT d.REP0Fol folio,d.Rep1Corr corr,SUM(d.REP1CajasRep) cajas,
-          SUM(CAST(d.REP1CajasRep * (ISNULL(e.EnvPeso,0)-ISNULL(e.EnvDestare,0)) AS money)) kilos
+          SUM(CAST(CASE WHEN ISNULL(d.REP1KilosRep,0)<>0 THEN d.REP1KilosRep
+            ELSE d.REP1CajasRep * (ISNULL(e.EnvPeso,0)-ISNULL(e.EnvDestare,0)) END AS money)) kilos
         INTO #mov FROM REPALETIZAJE2 d LEFT JOIN ENVCAT e ON e.EmpCod=d.EmpCod AND e.EnvCod=d.REP1Env
         WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.REPNum=@RepNum GROUP BY d.REP0Fol,d.Rep1Corr;
         UPDATE s SET Sol3CajasRep=ISNULL(Sol3CajasRep,0)-m.cajas,Sol3CajasDes=ISNULL(Sol3CajasDes,0)-m.cajas,

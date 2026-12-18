@@ -63,8 +63,13 @@ Visualizar, Modificar, Finalizar y Anular. Finalizar solo se muestra para
 `DorEstado=0`, valida fecha, puertos, destino, observaciones y al menos un
 folio, obtiene `DORNumf` con `DESPAORI` y cambia el despacho a `DorEstado=1`
 en una transacción. La cabecera y los folios
-se pueden modificar mientras `DorEstado<>5`; el número de planilla no se
-acepta desde el formulario ni cambia al modificar. El archivo `.des` queda
+se pueden modificar mientras `DorEstado<>5`; en `Modificar Despacho` finalizado
+también se puede corregir `DORNumf`. El backend exige un número positivo y
+rechaza los que ya usa otro despacho SAG de la empresa y temporada. Esa edición
+no modifica `DESPAORI`; solo la finalización incrementa el correlativo. En el
+alta y mientras el despacho está En Proceso, el número sigue asignándose solo
+al finalizar.
+El archivo `.des` queda
 habilitado. La pantalla de mantenimiento reutiliza la
 cabecera y sus dos niveles dentro de la misma transacción `DesOrigen`; no son
 maestros separados.
@@ -99,7 +104,8 @@ principal cambia según el modo a `Nuevo Despacho`, `Visualizar Despacho`,
 La cabecera respeta las reglas del XPZ: temporada activa de sesión, fecha por
 defecto, observaciones obligatorias, validación de puerto de embarque nacional,
 correlativo interno `DESORINT` y auditoría del usuario autenticado. `DORNumf`
-permanece vacío en el alta y se asigna al finalizar mediante `DESPAORI`, según
+permanece vacío en el alta, se asigna al finalizar mediante `DESPAORI` y puede
+corregirse al modificar una planilla SAG finalizada, según
 la llamada GX8 a `PTraeCor` indicada para `CamEstDespa`. Agentes,
 consignatarios, exportadoras y despachadores se resuelven contra sus catálogos
 por empresa; `EmpCod` nunca proviene del formulario.

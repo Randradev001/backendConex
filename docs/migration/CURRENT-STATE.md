@@ -679,12 +679,17 @@ La primera acción de Rep01 crea la cabecera en proceso. Bajar reserva cajas de
 un folio inspeccionado, Subir las distribuye a otro folio y Agregar permite
 crear un folio de salida. Las tres operaciones comprueban la empresa, temporada
 y estado. Altura y Base dependen de `EmpTReg`. Finalizar aplica los movimientos
-a solicitudes y folios procesados, y asigna el número definitivo. La ventana
-de pallet imprime el saldo vigente de `SOLICITUDES2/3` para los folios procesados
+a solicitudes y folios procesados, calculando kilos con `EnvPesoSag` menos
+`EnvDestare` (respaldo en `EnvPeso` cuando falta el peso SAG), guarda los kilos
+aplicados en `REP1KilosRep` y asigna el número definitivo. Al anular, usa ese
+importe; los cierres antiguos sin importe se revierten con su cálculo original.
+La ventana de pallet imprime el saldo vigente de `SOLICITUDES2/3` para los folios procesados
 con repaletizaje finalizado, incluidos los anteriores a la sincronización. La migración
 `database/20261218_repaletizaje_ventana_sync.sql` agrega
 `REPALETIZAJE.REPImpresionSync` para revertir solo los folios procesados que
-fueron actualizados por cierres nuevos. Anular revierte los movimientos
+fueron actualizados por cierres nuevos. Si la columna aún no existe, el cierre
+opera sobre solicitudes sin referenciarla y la ventana conserva el saldo
+vigente. Anular revierte los movimientos
 ya aplicados y bloquea folios despachados. Detalle de folio, PDF y archivo SAG
 se describen en [la revisión del XPZ](repaletizaje.md).
 
@@ -741,8 +746,11 @@ consulta `PTraeCor(EmpCod,'DESPAORI',DORNumf,0,1,0)` sin incrementar el
 contador. Al confirmar, el backend llama al equivalente de `Graba=1`, compara
 con el folio mostrado y actualiza `DORNumf` y `DorEstado=1` en la misma
 transacción. Un cambio concurrente revierte el incremento y refresca la vista.
-`N° Planilla SAG` es de solo lectura en el formulario; cabecera y folios se
-pueden modificar mientras `DorEstado<>5`. La migración
+`N° Planilla SAG` se habilita en `Modificar Despacho` cuando `DorEstado=1`;
+su corrección valida número positivo y evita duplicados en la empresa y
+temporada, sin cambiar `DESPAORI`. Solo al finalizar se incrementa ese
+correlativo. En alta y En Proceso sigue asignándose al finalizar. Cabecera y folios se pueden modificar
+mientras `DorEstado<>5`. La migración
 `database/20261218_seed_despaori_correlative.sql` inicializa `DESPAORI`
 desde el máximo histórico de la base migrada.
 PDF combina la cabecera y todos los detalles
