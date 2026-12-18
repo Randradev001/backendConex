@@ -1373,6 +1373,57 @@ const removeRepaletizajeFolio = async (empCod, login, repNumValue, folioValue) =
   }
 };
 
+const syncProcessedFolioMovement = async (request, empCod, tempCod, folio, header, row) => {
+  const boxes = Number(row.boxes || 0);
+  if (boxes === 0) return;
+  await request()
+    .input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod)
+    .input('Folio', sql.Char(10), folio)
+    .input('Corr', sql.SmallInt, row.Rep1Corr).input('Boxes', sql.SmallInt, boxes)
+    .input('Kilos', sql.Money, row.kilos).input('Species', sql.SmallInt, row.REP1Espe || header.species)
+    .input('Variety', sql.Int, row.REP1Var).input('Product', sql.Char(6), trim(row.REP1Prod))
+    .input('Container', sql.SmallInt, row.REP1Env).input('Category', sql.SmallInt, row.REP1Cat)
+    .input('Caliber', sql.Char(10), trim(row.REP1Cal)).input('Date', sql.DateTime, row.REP1FecPro || null)
+    .input('Height', sql.SmallInt, header.heightCode).input('Base', sql.SmallInt, header.baseCode)
+    .query(`
+      IF @Boxes>0 AND NOT EXISTS (
+        SELECT 1 FROM FOLIOSPROC WITH (UPDLOCK,HOLDLOCK)
+        WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND FPFolio=@Folio
+      )
+        INSERT INTO FOLIOSPROC
+          (EmpCod,TempCod,FPFolio,FPOrdProc,FPEspe,FPEstado,FPFechaIng,FPIns,FPDesOri,FPDesOT,FPDesUsda,FPDisponible,TAlCod,TBPCod)
+        VALUES (@EmpCod,@TempCod,@Folio,0,@Species,1,GETDATE(),0,0,0,0,1,@Height,@Base);
+
+      UPDATE FOLIOSPROC SET TAlCod=@Height,TBPCod=@Base
+      WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND FPFolio=@Folio;
+
+      IF EXISTS (SELECT 1 FROM FOLIOSPROC WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND FPFolio=@Folio)
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM FOLIOSPROC1 WITH (UPDLOCK,HOLDLOCK)
+          WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND FPFolio=@Folio AND FP2NProc>=0 AND FP2Cor=@Corr
+            AND ISNULL(FP2Cajas,0)+@Boxes<0
+        ) THROW 51001, 'El repaletizaje dejaría cajas negativas en el folio procesado.', 1;
+
+        UPDATE FOLIOSPROC1 SET
+          Fp2CajasO=CASE WHEN ISNULL(Fp2CajasO,0)=0 THEN ISNULL(FP2Cajas,0) ELSE Fp2CajasO END,
+          FP2Cajas=ISNULL(FP2Cajas,0)+@Boxes,
+          FP2Kilos=ISNULL(FP2Kilos,0)+@Kilos
+        WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND FPFolio=@Folio AND FP2NProc>=0 AND FP2Cor=@Corr;
+
+        IF @@ROWCOUNT=0
+        BEGIN
+          IF @Boxes<0 THROW 51002, 'No existe el detalle del folio procesado para bajar cajas.', 1;
+          INSERT INTO FOLIOSPROC1
+            (EmpCod,TempCod,FPFolio,FP2NProc,FP2Cor,FP2Fecha,ProdCod,fp2especod,fp2varcod,EnvCod,Catcod,Calibre,
+             FP2Cajas,FP2Kilos,Fp2MovRep,Fp2Estado,Fp2Tipo,Fp2Ins,Fp2CajasO,FP2CajasRep)
+          VALUES (@EmpCod,@TempCod,@Folio,0,@Corr,@Date,@Product,@Species,@Variety,@Container,@Category,@Caliber,
+            @Boxes,@Kilos,1,1,1,0,0,@Boxes);
+        END;
+      END;
+    `);
+};
+
 const finalizeRepaletizaje = async (
   empCod,
   repNumValue,
@@ -1500,13 +1551,19 @@ const finalizeRepaletizaje = async (
             (EmpCod,TempCod,SolNum,Sol2Espe,Sol2Folio,Sol2Cajas,Sol2Kilos,Sol2CajasREP,Sol2KilosRep,Sol2CajasDes,Sol2KilosDes,Sol2Dispo,Sol2CAlt,Sol2CBase)
             VALUES (@EmpCod,@TempCod,@Request,@Species,@Folio,0,0,@Boxes,0,@Boxes,@Kilos,0,@Height,@Base);`);
       }
+
+      // FinRepa_RF conserva la cantidad previa y aplica cada movimiento a
+      // FOLIOSPROC1; la ventana de pallet lee FP2Cajas desde esa tabla.
+      for (const row of bucket.rows) {
+        await syncProcessedFolioMovement(request, empCod, tempCod, bucket.folio, bucket, row);
+      }
     }
 
     const repNumF = await nextNumber({ transaction, empCod, code: 'REPA', digits: 10 });
     // PFinRepa only changes the header.  The XPZ does not delete PS_SALREP01
     // or PS_SALREP02 here; those rows remain the audit trail of the movement.
     await request().input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum).input('RepNumF', sql.Decimal(10, 0), repNumF)
-      .query('UPDATE REPALETIZAJE SET REPEstado=1,REPNumF=@RepNumF WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
+      .query('UPDATE REPALETIZAJE SET REPEstado=1,REPNumF=@RepNumF,REPImpresionSync=1 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
     await transaction.commit();
     return { repNum, repNumF, status: 1 };
   } catch (error) {
@@ -1523,7 +1580,7 @@ const annulRepaletizaje = async (empCod, repNumValue) => {
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
     const tempCod = await activeSeason(new sql.Request(transaction), empCod);
     const header = await new sql.Request(transaction).input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), tempCod).input('RepNum', sql.Decimal(10, 0), repNum)
-      .query('SELECT TOP 1 REPEstado status FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
+      .query('SELECT TOP 1 REPEstado status,REPImpresionSync processedFolioSynced FROM REPALETIZAJE WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;');
     if (!header.recordset[0]) throw new RepaletizajeError(404, 'NOT_FOUND', 'El repaletizaje no existe.');
     const status = Number(header.recordset[0].status);
     if (![0, 1].includes(status)) throw new RepaletizajeError(409, 'READ_ONLY_STATUS', 'El repaletizaje ya está anulado.');
@@ -1534,7 +1591,7 @@ const annulRepaletizaje = async (empCod, repNumValue) => {
       WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REPNum=@RepNum AND s.Sol2Dispo=1;`);
     if (dispatched.recordset.length) throw new RepaletizajeError(409, 'FOLIO_DISPATCHED', 'El repaletizaje contiene un folio despachado.');
     if (status === 1) {
-      await request().query(`
+      await request().input('ProcessedFolioSynced', sql.Bit, Number(header.recordset[0].processedFolioSynced || 0)).query(`
         SELECT d.REP0Fol folio,d.Rep1Corr corr,SUM(d.REP1CajasRep) cajas,
           SUM(CAST(d.REP1CajasRep * (ISNULL(e.EnvPeso,0)-ISNULL(e.EnvDestare,0)) AS money)) kilos
         INTO #mov FROM REPALETIZAJE2 d LEFT JOIN ENVCAT e ON e.EmpCod=d.EmpCod AND e.EnvCod=d.REP1Env
@@ -1553,6 +1610,18 @@ const annulRepaletizaje = async (empCod, repNumValue) => {
         DELETE s FROM SOLICITUDES2 s JOIN REPALETIZAJE1 r ON r.EmpCod=s.EmpCod AND r.TempCod=s.TempCod AND r.REP0Fol=s.Sol2Folio
         WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND r.REPNum=@RepNum AND s.SolNum>0 AND s.Sol2Cajas=0 AND s.Sol2CajasDes=0
           AND NOT EXISTS (SELECT 1 FROM SOLICITUDES3 d WHERE d.EmpCod=s.EmpCod AND d.TempCod=s.TempCod AND d.SolNum=s.SolNum AND d.Sol2Folio=s.Sol2Folio);
+        IF @ProcessedFolioSynced=1
+        BEGIN
+          UPDATE d SET FP2Cajas=ISNULL(d.FP2Cajas,0)-m.cajas,FP2Kilos=ISNULL(d.FP2Kilos,0)-m.kilos
+          FROM FOLIOSPROC1 d JOIN #mov m ON m.folio=d.FPFolio AND m.corr=d.FP2Cor
+          WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.FP2NProc>=0;
+          DELETE d FROM FOLIOSPROC1 d JOIN #mov m ON m.folio=d.FPFolio AND m.corr=d.FP2Cor
+          WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.FP2NProc=0
+            AND d.Fp2MovRep=1 AND d.Fp2Tipo=1 AND ISNULL(d.FP2Cajas,0)=0 AND ISNULL(d.Fp2CajasO,0)=0;
+          DELETE h FROM FOLIOSPROC h JOIN (SELECT DISTINCT folio FROM #mov) m ON m.folio=h.FPFolio
+          WHERE h.EmpCod=@EmpCod AND h.TempCod=@TempCod AND h.FPOrigen IS NULL AND ISNULL(h.FPOrdProc,0)=0
+            AND NOT EXISTS (SELECT 1 FROM FOLIOSPROC1 d WHERE d.EmpCod=h.EmpCod AND d.TempCod=h.TempCod AND d.FPFolio=h.FPFolio);
+        END;
         DROP TABLE #mov;`);
     }
     await request().query(`DELETE FROM REPALETIZAJE2 WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND REPNum=@RepNum;
@@ -1621,6 +1690,7 @@ module.exports = {
   raiseRepaletizajeBoxes: raiseRepaletizajeBoxesXpz,
   lowerRepaletizajeBoxes,
   removeRepaletizajeFolio,
+  syncProcessedFolioMovement,
   finalizeRepaletizaje,
   annulRepaletizaje,
   generateRepaletizajePdf,

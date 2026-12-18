@@ -185,6 +185,7 @@ test('Finalizar replica FinRepa para un folio nuevo creando SOLICITUDES2 y SOLIC
     { recordset: [] },
     { recordset: [] },
     { recordset: [] },
+    { recordset: [] },
     { recordset: [] }
   ];
   const transaction = {
@@ -218,6 +219,50 @@ test('Finalizar replica FinRepa para un folio nuevo creando SOLICITUDES2 y SOLIC
   assert.equal(transaction.rolledBack, undefined);
   assert.equal(statements.filter(({ query }) => /INSERT INTO SOLICITUDES3/i.test(query)).length, 1);
   assert.equal(statements.filter(({ query }) => /INSERT INTO SOLICITUDES2/i.test(query)).length, 1);
-  assert.match(statements.find(({ query }) => /UPDATE REPALETIZAJE SET/i.test(query)).query, /REPEstado=1,REPNumF=@RepNumF/);
+  assert.equal(statements.filter(({ query }) => /INSERT INTO FOLIOSPROC1/i.test(query)).length, 1);
+  assert.equal(statements.find(({ query }) => /INSERT INTO FOLIOSPROC1/i.test(query)).inputs.Boxes, 4);
+  assert.match(statements.find(({ query }) => /UPDATE REPALETIZAJE SET/i.test(query)).query, /REPEstado=1,REPNumF=@RepNumF,REPImpresionSync=1/);
   assert.equal(statements.some(({ query }) => /DELETE FROM PS_SALREP/i.test(query)), false);
+});
+
+test('Finalizar lleva una baja de 134 cajas al folio procesado para reimprimir 250', async () => {
+  const statements = [];
+  const responses = [
+    { recordset: [{ tempCod: '2026-2027' }] },
+    { recordset: [{ status: 0 }] },
+    { recordset: [{ folio: '0000000384', requestNumber: 32, species: 1, repalletizedBoxes: -134, heightCode: 2, baseCode: 1 }] },
+    { recordset: [{ REP0Fol: '0000000384', Rep1Corr: 1, REP1Espe: 1, REP1Var: 12, REP1Prod: 'P00001', REP1Env: 5, REP1Cat: 2, REP1Cal: '00J', REP1CajasRep: -134 }] },
+    { recordset: [{ weight: 5, tare: 1 }] },
+    { recordset: [{ SolNum: 32 }] },
+    { recordset: [] },
+    { recordset: [{ SolNum: 32 }] },
+    { recordset: [] },
+    { recordset: [] },
+    { recordset: [] }
+  ];
+  const transaction = { _aborted: false, async begin() {}, async commit() { this.committed = true; }, async rollback() { this.rolledBack = true; } };
+  const requestFactory = () => {
+    const inputs = {};
+    return {
+      input(name, _type, value) { inputs[name] = value; return this; },
+      async query(query) {
+        statements.push({ query, inputs: { ...inputs } });
+        const response = responses.shift();
+        if (!response) throw new Error(`Respuesta no preparada para: ${query}`);
+        return response;
+      }
+    };
+  };
+
+  await finalizeRepaletizaje(1, 7, {
+    poolProvider: async () => ({}), transactionFactory: () => transaction,
+    requestFactory, nextNumber: async () => 14
+  });
+
+  const processed = statements.find(({ query }) => /UPDATE FOLIOSPROC1 SET/i.test(query));
+  assert.equal(processed.inputs.Boxes, -134);
+  assert.equal(processed.inputs.Kilos, -536);
+  assert.match(processed.query, /FP2Cajas=ISNULL\(FP2Cajas,0\)\+@Boxes/);
+  assert.match(processed.query, /Fp2CajasO=CASE WHEN/);
+  assert.equal(transaction.committed, true);
 });

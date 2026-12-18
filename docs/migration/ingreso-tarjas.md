@@ -210,6 +210,10 @@ deshabilitados y deja `Visualizar` como la unica accion operativa.
 `Ventana de Impresión` reutiliza el listado de folios de la temporada activa,
 con filtros por fechas, especie, estado y coincidencia parcial de folio. Permite
 seleccionar uno o varios folios y generar la etiqueta de `Eti_VentanaP1`.
+Para folios procesados que participaron en repaletizajes finalizados, la columna Cajas del listado toma
+`Sol2CajasDes` y la etiqueta usa ese total vigente; sus detalles consultan
+`Sol3CajasDes`. Así también se reflejan cierres anteriores a la sincronización
+de `FOLIOSPROC1`.
 Admite detalles normales y con cuartel; el peso usado es el último detalle
 ordenado por variedad/correlativo y se obtiene de `ENVCAT.EnvPesoSag` (con
 `EnvPeso` como compatibilidad para datos antiguos). La migración

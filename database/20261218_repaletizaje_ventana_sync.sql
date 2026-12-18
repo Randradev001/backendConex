@@ -1,0 +1,12 @@
+/* Distingue repaletizajes que sincronizaron FOLIOSPROC1 de los históricos. */
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+
+IF COL_LENGTH(N'dbo.REPALETIZAJE', N'REPImpresionSync') IS NULL
+BEGIN
+  ALTER TABLE dbo.REPALETIZAJE
+    ADD REPImpresionSync bit NOT NULL
+      CONSTRAINT DF_REPALETIZAJE_ImpresionSync DEFAULT (0) WITH VALUES;
+END;
+
+COMMIT TRANSACTION;

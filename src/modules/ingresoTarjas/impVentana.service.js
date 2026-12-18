@@ -71,7 +71,9 @@ const labelData = (header, details, parameters) => {
     species: trim(header.speciesName),
     varieties,
     calibers,
-    boxes: details.reduce((sum, row) => sum + numberValue(row.boxes), 0),
+    boxes: header.currentBoxes == null
+      ? details.reduce((sum, row) => sum + numberValue(row.boxes), 0)
+      : numberValue(header.currentBoxes),
     weight: numberValue(lastDetail.envPesoSag ?? lastDetail.envPeso),
     copies,
     dimensions: { largo: dimension[0], ancho: dimension[1] },
@@ -265,20 +267,42 @@ const loadPrintLabels = async (empCod, folios, { poolProvider = getPool } = {}) 
   });
   const result = await request.query(`
     SELECT h.FPFolio AS folio,h.FPEspe AS speciesCode,RTRIM(e.EspeNom) AS speciesName,
-      h.ExpCod AS exporterCode,RTRIM(x.ExpNom) AS exporterName,h.FPFechaIng AS entryDate
+      h.ExpCod AS exporterCode,RTRIM(x.ExpNom) AS exporterName,h.FPFechaIng AS entryDate,
+      currentBoxes.boxes AS currentBoxes
     FROM dbo.FOLIOSPROC h
     LEFT JOIN dbo.ESPECIES e ON e.EmpCod=h.EmpCod AND e.Especod=h.FPEspe
     LEFT JOIN dbo.EXPORT1 x ON x.EmpCod=h.EmpCod AND x.ExpCod=h.ExpCod
+    OUTER APPLY (
+      SELECT TOP (1) s.Sol2CajasDes boxes FROM dbo.SOLICITUDES2 s
+      WHERE s.EmpCod=h.EmpCod AND s.TempCod=h.TempCod AND s.Sol2Folio=h.FPFolio AND s.SolNum>0
+        AND EXISTS (
+          SELECT 1 FROM dbo.REPALETIZAJE1 r
+          JOIN dbo.REPALETIZAJE rep ON rep.EmpCod=r.EmpCod AND rep.TempCod=r.TempCod AND rep.REPNum=r.REPNum
+          WHERE r.EmpCod=h.EmpCod AND r.TempCod=h.TempCod AND r.REP0Fol=h.FPFolio AND rep.REPEstado=1
+        )
+      ORDER BY s.SolNum DESC
+    ) currentBoxes
     WHERE h.EmpCod=@EmpCod AND h.TempCod=@TempCod AND h.FPFolio IN (${names.join(',')})
       AND h.FPEstado IN (1,10);
 
     SELECT d.FPFolio AS folio,d.FP2NProc AS lot,d.FP2Cor AS correlation,d.fp2varcod AS varietyCode,
       RTRIM(v.VarNom) AS varietyName,d.Calibre AS caliber,d.EnvCod AS containerCode,
       RTRIM(env.EnvNom) AS containerName,COALESCE(env.EnvPesoSag,env.EnvPeso) AS envPesoSag,
-      env.EnvPeso AS envPeso,d.FP2Cajas AS boxes,d.CuarCod AS cuartelCode
+      env.EnvPeso AS envPeso,COALESCE(currentBoxes.boxes,d.FP2Cajas) AS boxes,d.CuarCod AS cuartelCode
     FROM dbo.FOLIOSPROC1 d
     LEFT JOIN dbo.ESPECIES1 v ON v.EmpCod=d.EmpCod AND v.Especod=d.fp2especod AND v.VarCod=d.fp2varcod
     LEFT JOIN dbo.ENVCAT env ON env.EmpCod=d.EmpCod AND env.EnvCod=d.EnvCod
+    OUTER APPLY (
+      SELECT TOP (1) s.Sol3CajasDes AS boxes
+      FROM dbo.SOLICITUDES3 s
+      WHERE s.EmpCod=d.EmpCod AND s.TempCod=d.TempCod AND s.Sol2Folio=d.FPFolio AND s.Sol3Corr=d.FP2Cor
+        AND EXISTS (
+          SELECT 1 FROM dbo.REPALETIZAJE1 r
+          JOIN dbo.REPALETIZAJE h ON h.EmpCod=r.EmpCod AND h.TempCod=r.TempCod AND h.REPNum=r.REPNum
+          WHERE r.EmpCod=d.EmpCod AND r.TempCod=d.TempCod AND r.REP0Fol=d.FPFolio AND h.REPEstado=1
+        )
+      ORDER BY s.SolNum DESC
+    ) currentBoxes
     WHERE d.EmpCod=@EmpCod AND d.TempCod=@TempCod AND d.FPFolio IN (${names.join(',')})
     ORDER BY d.FPFolio,d.fp2varcod,d.FP2NProc,d.FP2Cor;
   `);
@@ -293,6 +317,31 @@ const loadPrintLabels = async (empCod, folios, { poolProvider = getPool } = {}) 
   if (missing.length) throw new ImpVentanaError(404, 'PRINT_FOLIO_NOT_FOUND', `No existe(n) el/los folio(s): ${missing.join(', ')}.`);
   const parameters = await loadParameters(empCod, pool);
   return normalizedFolios.map((folio) => buildLabel(headers.get(folio), details.get(folio) || [], parameters));
+};
+
+const listPrintWindow = async (empCod, query = {}, { poolProvider = getPool } = {}) => {
+  const listed = await listTarjas(empCod, query, { poolProvider });
+  if (!listed.rows.length) return listed;
+  const pool = await poolProvider();
+  const request = pool.request().input('EmpCod', sql.SmallInt, empCod).input('TempCod', sql.Char(9), listed.tempCod);
+  const folios = listed.rows.map((row, index) => {
+    const name = `Folio${index}`;
+    request.input(name, sql.Char(10), row.folio);
+    return `@${name}`;
+  });
+  const result = await request.query(`
+    SELECT DISTINCT RTRIM(r.REP0Fol) folio,currentBoxes.boxes
+    FROM dbo.REPALETIZAJE1 r
+    JOIN dbo.REPALETIZAJE h ON h.EmpCod=r.EmpCod AND h.TempCod=r.TempCod AND h.REPNum=r.REPNum
+    OUTER APPLY (
+      SELECT TOP (1) s.Sol2CajasDes boxes FROM dbo.SOLICITUDES2 s
+      WHERE s.EmpCod=r.EmpCod AND s.TempCod=r.TempCod AND s.Sol2Folio=r.REP0Fol AND s.SolNum>0
+      ORDER BY s.SolNum DESC
+    ) currentBoxes
+    WHERE r.EmpCod=@EmpCod AND r.TempCod=@TempCod AND h.REPEstado=1 AND r.REP0Fol IN (${folios.join(',')});
+  `);
+  const currentBoxes = new Map(result.recordset.filter((row) => row.boxes != null).map((row) => [trim(row.folio), Number(row.boxes)]));
+  return { ...listed, rows: listed.rows.map((row) => ({ ...row, totalBoxes: currentBoxes.get(trim(row.folio)) ?? row.totalBoxes })) };
 };
 
 const printFolios = async (empCod, payload = {}, dependencies = {}) => {
@@ -346,7 +395,7 @@ module.exports = {
   ImpVentanaError,
   buildLabelZpl,
   labelData,
-  listPrintWindow: (empCod, query, dependencies = {}) => listTarjas(empCod, query, dependencies),
+  listPrintWindow,
   getPrintWindowConfig,
   loadPrintLabels,
   prepareFolios,

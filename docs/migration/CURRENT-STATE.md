@@ -679,7 +679,12 @@ La primera acción de Rep01 crea la cabecera en proceso. Bajar reserva cajas de
 un folio inspeccionado, Subir las distribuye a otro folio y Agregar permite
 crear un folio de salida. Las tres operaciones comprueban la empresa, temporada
 y estado. Altura y Base dependen de `EmpTReg`. Finalizar aplica los movimientos
-a solicitudes y asigna el número definitivo. Anular revierte los movimientos
+a solicitudes y folios procesados, y asigna el número definitivo. La ventana
+de pallet imprime el saldo vigente de `SOLICITUDES2/3` para los folios procesados
+con repaletizaje finalizado, incluidos los anteriores a la sincronización. La migración
+`database/20261218_repaletizaje_ventana_sync.sql` agrega
+`REPALETIZAJE.REPImpresionSync` para revertir solo los folios procesados que
+fueron actualizados por cierres nuevos. Anular revierte los movimientos
 ya aplicados y bloquea folios despachados. Detalle de folio, PDF y archivo SAG
 se describen en [la revisión del XPZ](repaletizaje.md).
 
