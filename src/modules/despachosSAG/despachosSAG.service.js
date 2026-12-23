@@ -855,7 +855,6 @@ const normalizeDespachoPayload = (payload = {}, { typeDefault = 1 } = {}) => {
   return {
     dorTipPlani: type,
     dorFecha: dateValue(rawDate, "La fecha de despacho"),
-    dorNumf: optionalInteger(payload.dorNumf ?? payload.planillaNumber, "El número de planilla SAG", { max: 9999999999 }),
     dorPuertoE: optionalInteger(payload.dorPuertoE ?? payload.embarkPortCode, "El puerto de embarque", { max: 9999 }),
     dorNPuertoE: boundedText(payload.dorNPuertoE ?? payload.embarkPort, "El nombre del puerto de embarque", 25),
     dorNguia: optionalInteger(payload.dorNguia ?? payload.guideNumber, "El número de guía", { max: 9999999999 }),
@@ -1092,7 +1091,6 @@ const writeDespachoHeader = (request, input, catalogs, { empCod, tempCod, dorNum
     .input("TempCod", sql.Char(9), tempCod)
     .input("DorTipPlani", sql.SmallInt, input.dorTipPlani)
     .input("DORNum", sql.Decimal(10, 0), dorNum)
-    .input("DORNumf", sql.Decimal(10, 0), input.dorNumf)
     .input("DorFecha", sql.DateTime, input.dorFecha)
     .input("DorPuertoE", sql.SmallInt, input.dorPuertoE)
     .input("DorNPuertoE", sql.Char(25), catalogs.dorNPuertoE)
@@ -1147,7 +1145,7 @@ const createDespacho = async (
     writeDespachoHeader(insert, input, catalogs, { empCod, tempCod, dorNum, login });
     await insert.query(`
       INSERT INTO DESORIGEN (EmpCod,TempCod,DorTipPlani,DORNum,DORNumf,DorFecha,DorPuertoE,DorNPuertoE,DorNguia,DorTipoTrans,DorPatente,DorNSellos,DorUbicacion,DorPuertoD,DorNpuertoD,DestCod,DestNom,ConsCod,ConsNom,AgeCod,AgeNom,Agerut,AgeDv,ExpCod,ExpNom,ExpRut,ExpDv,DorNave,DorObs1,DACod,DANombre,DorTotCajas,DorTotKilos,DorTotFol,DorEstado,DorLogcre,DorFecCrea,Dortrata,DorTrata2,Dortrata3,DorCodTrata,DorContenedor,DorTipoD,DorPalBin)
-      VALUES (@EmpCod,@TempCod,@DorTipPlani,@DORNum,@DORNumf,@DorFecha,@DorPuertoE,@DorNPuertoE,@DorNguia,@DorTipoTrans,@DorPatente,@DorNSellos,@DorUbicacion,@DorPuertoD,@DorNpuertoD,@DestCod,@DestNom,@ConsCod,@ConsNom,@AgeCod,@AgeNom,@Agerut,@AgeDv,@ExpCod,@ExpNom,@ExpRut,@ExpDv,@DorNave,@DorObs1,@DACod,@DANombre,0,0,0,0,@Login,GETDATE(),@Dortrata,@DorTrata2,@Dortrata3,@DorCodTrata,@DorContenedor,@DorTipoD,@DorPalBin);
+      VALUES (@EmpCod,@TempCod,@DorTipPlani,@DORNum,NULL,@DorFecha,@DorPuertoE,@DorNPuertoE,@DorNguia,@DorTipoTrans,@DorPatente,@DorNSellos,@DorUbicacion,@DorPuertoD,@DorNpuertoD,@DestCod,@DestNom,@ConsCod,@ConsNom,@AgeCod,@AgeNom,@Agerut,@AgeDv,@ExpCod,@ExpNom,@ExpRut,@ExpDv,@DorNave,@DorObs1,@DACod,@DANombre,0,0,0,0,@Login,GETDATE(),@Dortrata,@DorTrata2,@Dortrata3,@DorCodTrata,@DorContenedor,@DorTipoD,@DorPalBin);
     `);
     await transaction.commit();
     return getDespachoDetail(empCod, dorNum, input.dorTipPlani, { poolProvider });
@@ -1174,19 +1172,34 @@ const updateDespacho = async (
     const current = await requestFactory(transaction)
       .input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod)
       .input("DorTipPlani", sql.SmallInt, input.dorTipPlani).input("DORNum", sql.Decimal(10, 0), dorNum)
-      .query("SELECT TOP 1 DorEstado FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;");
+      .query("SELECT TOP 1 DorEstado,DORNumf FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;");
     if (!current.recordset?.length) throw new DespachosSAGError(404, "DESPACHO_NOT_FOUND", "El despacho no existe en la temporada activa.");
     if (Number(current.recordset[0].DorEstado) === 5) throw new DespachosSAGError(409, "DESPACHO_VOID", "No se puede modificar un despacho Nulo.");
-    if (Number(current.recordset[0].DorEstado) !== 0) throw new DespachosSAGError(409, "DESPACHO_LOCKED", "No se puede modificar un despacho Finalizado.");
+    if (input.dorTipPlani !== 1 && Number(current.recordset[0].DorEstado) !== 0) throw new DespachosSAGError(409, "DESPACHO_LOCKED", "No se puede modificar un despacho Finalizado.");
+    const planillaProvided = Object.prototype.hasOwnProperty.call(payload, "dorNumf");
+    const planilla = input.dorTipPlani === 1 && Number(current.recordset[0].DorEstado) === 1 && planillaProvided
+      ? integer(payload.dorNumf, "El N° de planilla SAG", { min: 1, max: 9999999999 })
+      : null;
+    if (planillaProvided && input.dorTipPlani === 1 && Number(current.recordset[0].DorEstado) === 1 && planilla === null)
+      throw new DespachosSAGError(400, "VALIDATION_ERROR", "El N° de planilla SAG es obligatorio.");
+    const planillaChanged = planilla !== null && planilla !== Number(current.recordset[0].DORNumf);
+    if (planillaChanged) {
+      const used = await requestFactory(transaction)
+        .input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod)
+        .input("DORNum", sql.Decimal(10, 0), dorNum).input("Planilla", sql.Decimal(10, 0), planilla)
+        .query("SELECT TOP 1 DORNum FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=1 AND DORNumf=@Planilla AND DORNum<>@DORNum AND DorEstado<>5;");
+      if (used.recordset?.length) throw new DespachosSAGError(409, "PLANILLA_SAG_IN_USE", "El N° de planilla SAG ya está asignado a otro despacho de la temporada.");
+    }
     const catalogs = await resolveDespachoCatalogs(requestFactory, transaction, empCod, input);
     const update = requestFactory(transaction);
     writeDespachoHeader(update, input, catalogs, { empCod, tempCod, dorNum, login });
+    if (planillaChanged) update.input("Planilla", sql.Decimal(10, 0), planilla);
     await update.query(`
-      UPDATE DESORIGEN SET DORNumf=@DORNumf,DorFecha=@DorFecha,DorPuertoE=@DorPuertoE,DorNPuertoE=@DorNPuertoE,DorNguia=@DorNguia,DorTipoTrans=@DorTipoTrans,
+      UPDATE DESORIGEN SET DorFecha=@DorFecha,DorPuertoE=@DorPuertoE,DorNPuertoE=@DorNPuertoE,DorNguia=@DorNguia,DorTipoTrans=@DorTipoTrans,
         DorPatente=@DorPatente,DorNSellos=@DorNSellos,DorUbicacion=@DorUbicacion,DorPuertoD=@DorPuertoD,DorNpuertoD=@DorNpuertoD,
         DestCod=@DestCod,DestNom=@DestNom,ConsCod=@ConsCod,ConsNom=@ConsNom,AgeCod=@AgeCod,AgeNom=@AgeNom,Agerut=@Agerut,AgeDv=@AgeDv,
         ExpCod=@ExpCod,ExpNom=@ExpNom,ExpRut=@ExpRut,ExpDv=@ExpDv,DorNave=@DorNave,DorObs1=@DorObs1,DACod=@DACod,DANombre=@DANombre,
-        Dortrata=@Dortrata,DorTrata2=@DorTrata2,Dortrata3=@Dortrata3,DorCodTrata=@DorCodTrata,DorContenedor=@DorContenedor,DorTipoD=@DorTipoD,DorPalBin=@DorPalBin
+        Dortrata=@Dortrata,DorTrata2=@DorTrata2,Dortrata3=@Dortrata3,DorCodTrata=@DorCodTrata,DorContenedor=@DorContenedor,DorTipoD=@DorTipoD,DorPalBin=@DorPalBin${planillaChanged ? ",DORNumf=@Planilla" : ""}
       WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;
     `);
     await transaction.commit();
@@ -1255,9 +1268,9 @@ const listAvailableDespachoFolios = async (empCod, dorNumValue, dorTipPlaniValue
   return { rows: result.recordset || [], tempCod, type: dorTipPlani };
 };
 
-const assertDespachoEditable = (header) => {
-  if (Number(header.DorEstado) !== 0)
-    throw new DespachosSAGError(409, "DESPACHO_LOCKED", "Los folios solo se pueden modificar con el despacho en proceso.");
+const assertDespachoEditable = (header, dorTipPlani) => {
+  if (Number(header.DorEstado) === 5 || (dorTipPlani !== 1 && Number(header.DorEstado) !== 0))
+    throw new DespachosSAGError(409, "DESPACHO_LOCKED", "Los folios no se pueden modificar en el estado actual del despacho.");
 };
 
 const addFolioToDespacho = async (
@@ -1279,7 +1292,7 @@ const addFolioToDespacho = async (
     const headerResult = await requestFactory(transaction).input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod).input("DorTipPlani", sql.SmallInt, dorTipPlani).input("DORNum", sql.Decimal(10, 0), dorNum).query("SELECT TOP 1 DorEstado FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;");
     const header = headerResult.recordset?.[0];
     if (!header) throw new DespachosSAGError(404, "DESPACHO_NOT_FOUND", "El despacho no existe en la temporada activa.");
-    assertDespachoEditable(header);
+    assertDespachoEditable(header, dorTipPlani);
     const req = requestFactory(transaction).input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod).input("DorTipPlani", sql.SmallInt, dorTipPlani).input("DORNum", sql.Decimal(10, 0), dorNum).input("Folio", sql.Char(10), folio).input("RequestNumber", sql.Decimal(10, 0), requestNumber);
     if (dorTipPlani === 1) {
       const source = await req.query(`
@@ -1375,7 +1388,7 @@ const removeFolioFromDespacho = async (
     const tempCod = await activeTempForRequest(requestFactory(transaction), empCod, { lock: true });
     const header = await requestFactory(transaction).input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod).input("DorTipPlani", sql.SmallInt, dorTipPlani).input("DORNum", sql.Decimal(10, 0), dorNum).query("SELECT TOP 1 DorEstado FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;");
     if (!header.recordset?.length) throw new DespachosSAGError(404, "DESPACHO_NOT_FOUND", "El despacho no existe en la temporada activa.");
-    assertDespachoEditable(header.recordset[0]);
+    assertDespachoEditable(header.recordset[0], dorTipPlani);
     const child = await requestFactory(transaction).input("EmpCod", sql.SmallInt, empCod).input("TempCod", sql.Char(9), tempCod).input("DorTipPlani", sql.SmallInt, dorTipPlani).input("DORNum", sql.Decimal(10, 0), dorNum).input("Folio", sql.Char(10), folio).query("SELECT TOP 1 dor1Nsol FROM DESORIGEN1 WITH (UPDLOCK,HOLDLOCK) WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum AND dor1Folio=@Folio;");
     const row = child.recordset?.[0];
     if (!row) throw new DespachosSAGError(404, "FOLIO_NOT_FOUND", "El folio no está asociado al despacho.");
@@ -1394,55 +1407,84 @@ const removeFolioFromDespacho = async (
   }
 };
 
+const assertDespachoReady = async (requestFactory, transaction, empCod, tempCod, dorNum) => {
+  const result = await requestFactory(transaction)
+    .input("EmpCod", sql.SmallInt, empCod)
+    .input("TempCod", sql.Char(9), tempCod)
+    .input("DORNum", sql.Decimal(10, 0), dorNum)
+    .query(`
+      SELECT TOP 1 DorEstado,DorFecha,DorPuertoE,DorPuertoD,DestCod,RTRIM(DorObs1) DorObs1
+      FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK)
+      WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=1 AND DORNum=@DORNum;
+      SELECT COUNT_BIG(1) folioCount FROM DESORIGEN1 WITH (UPDLOCK,HOLDLOCK)
+      WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=1 AND DORNum=@DORNum;
+    `);
+  const header = result.recordsets?.[0]?.[0];
+  if (!header) throw new DespachosSAGError(404, "DESPACHO_NOT_FOUND", "El despacho no existe en la temporada activa.");
+  if (Number(header.DorEstado) === 1) throw new DespachosSAGError(409, "DESPACHO_ALREADY_FINALIZED", "El despacho ya está Finalizado.");
+  if (Number(header.DorEstado) === 5) throw new DespachosSAGError(409, "DESPACHO_VOID", "No se puede finalizar un despacho Nulo.");
+  if (Number(header.DorEstado) !== 0) throw new DespachosSAGError(409, "DESPACHO_LOCKED", "Solo se puede finalizar un despacho En Proceso.");
+  if (!header.DorFecha) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "La fecha de despacho es obligatoria antes de finalizar.");
+  if (!(Number(header.DorPuertoE) > 0)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "El puerto de embarque es obligatorio antes de finalizar.");
+  if (!(Number(header.DorPuertoD) > 0)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "El puerto de destino es obligatorio antes de finalizar.");
+  if (!(Number(header.DestCod) > 0)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "El destino es obligatorio antes de finalizar.");
+  if (!trim(header.DorObs1)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "Las observaciones son obligatorias antes de finalizar.");
+  if (!(Number(result.recordsets?.[1]?.[0]?.folioCount) > 0)) throw new DespachosSAGError(409, "DESPACHO_WITHOUT_FOLIOS", "El despacho debe tener al menos un folio antes de finalizar.");
+};
+
+const previewPlanillaSAG = async (empCod, dorNumValue, { poolProvider = getPool } = {}) => {
+  const dorNum = validId(dorNumValue);
+  const pool = await poolProvider();
+  const tempCod = await activeTempForRequest(pool.request(), empCod);
+  const result = await pool.request()
+    .input("EmpCod", sql.SmallInt, empCod)
+    .input("TempCod", sql.Char(9), tempCod)
+    .input("DORNum", sql.Decimal(10, 0), dorNum)
+    .query(`
+      SELECT TOP 1 DorEstado FROM DESORIGEN
+      WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=1 AND DORNum=@DORNum;
+      -- PTraeCor(EmpCod,'DESPAORI',DORNumf,0,1,0): consulta sin grabar.
+      SELECT COALESCE((SELECT GenCor10 FROM GenCor WHERE EmpCod=@EmpCod AND GenCod='DESPAORI'),0)+1 planillaNumber;
+    `);
+  const header = result.recordsets?.[0]?.[0];
+  if (!header) throw new DespachosSAGError(404, "DESPACHO_NOT_FOUND", "El despacho no existe en la temporada activa.");
+  if (Number(header.DorEstado) !== 0) throw new DespachosSAGError(409, "DESPACHO_LOCKED", "Solo se puede finalizar un despacho En Proceso.");
+  return { dorNum, planillaNumber: Number(result.recordsets?.[1]?.[0]?.planillaNumber) };
+};
+
 const finalizarDespacho = async (
   empCod,
   dorNumValue,
   dorTipPlaniValue = 1,
-  { poolProvider = getPool, transactionFactory = (pool) => new sql.Transaction(pool), requestFactory = (transaction) => new sql.Request(transaction) } = {},
+  { poolProvider = getPool, transactionFactory = (pool) => new sql.Transaction(pool), requestFactory = (transaction) => new sql.Request(transaction), nextNumber = nextCorrelative, expectedPlanillaNumber } = {},
 ) => {
   const dorNum = validId(dorNumValue);
   const dorTipPlani = integer(dorTipPlaniValue, "El tipo de despacho", { min: 1, max: 3, defaultValue: 1 });
+  if (dorTipPlani !== 1) throw new DespachosSAGError(400, "VALIDATION_ERROR", "La finalización SAG requiere una planilla de origen.");
+  const expectedPlanilla = integer(expectedPlanillaNumber, "El folio SAG esperado", { min: 1, max: 9999999999 });
+  if (expectedPlanilla === null) throw new DespachosSAGError(400, "VALIDATION_ERROR", "Consulte el folio SAG antes de finalizar.");
   const pool = await poolProvider();
   const transaction = transactionFactory(pool);
   try {
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
     const tempCod = await activeTempForRequest(requestFactory(transaction), empCod, { lock: true });
-    const result = await requestFactory(transaction)
-      .input("EmpCod", sql.SmallInt, empCod)
-      .input("TempCod", sql.Char(9), tempCod)
-      .input("DorTipPlani", sql.SmallInt, dorTipPlani)
-      .input("DORNum", sql.Decimal(10, 0), dorNum)
-      .query(`
-        SELECT TOP 1 DorEstado,DorFecha,DorPuertoE,DorPuertoD,DestCod,RTRIM(DorObs1) DorObs1
-        FROM DESORIGEN WITH (UPDLOCK,HOLDLOCK)
-        WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;
-        SELECT COUNT_BIG(1) folioCount
-        FROM DESORIGEN1 WITH (UPDLOCK,HOLDLOCK)
-        WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum;
-      `);
-    const recordsets = result.recordsets || [result.recordset || []];
-    const header = recordsets[0]?.[0];
-    if (!header) throw new DespachosSAGError(404, "DESPACHO_NOT_FOUND", "El despacho no existe en la temporada activa.");
-    if (Number(header.DorEstado) === 1) throw new DespachosSAGError(409, "DESPACHO_ALREADY_FINALIZED", "El despacho ya está Finalizado.");
-    if (Number(header.DorEstado) === 5) throw new DespachosSAGError(409, "DESPACHO_VOID", "No se puede finalizar un despacho Nulo.");
-    if (!header.DorFecha) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "La fecha de despacho es obligatoria antes de finalizar.");
-    if (!(Number(header.DorPuertoE) > 0)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "El puerto de embarque es obligatorio antes de finalizar.");
-    if (!(Number(header.DorPuertoD) > 0)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "El puerto de destino es obligatorio antes de finalizar.");
-    if (!(Number(header.DestCod) > 0)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "El destino es obligatorio antes de finalizar.");
-    if (!trim(header.DorObs1)) throw new DespachosSAGError(409, "DESPACHO_INCOMPLETE", "Las observaciones son obligatorias antes de finalizar.");
-    if (!(Number(recordsets[1]?.[0]?.folioCount) > 0)) throw new DespachosSAGError(409, "DESPACHO_WITHOUT_FOLIOS", "El despacho debe tener al menos un folio antes de finalizar.");
-
+    await assertDespachoReady(requestFactory, transaction, empCod, tempCod, dorNum);
+    // PTraeCor(EmpCod,'DESPAORI',DORNumf,0,1,1) solo al confirmar.
+    const planillaNumber = await nextNumber({ transaction, empCod, code: "DESPAORI", digits: 10 });
+    if (planillaNumber !== expectedPlanilla)
+      throw new DespachosSAGError(409, "PLANILLA_SAG_CHANGED", "El folio SAG cambió. Revise el nuevo número antes de finalizar.");
     await requestFactory(transaction)
       .input("EmpCod", sql.SmallInt, empCod)
       .input("TempCod", sql.Char(9), tempCod)
       .input("DorTipPlani", sql.SmallInt, dorTipPlani)
       .input("DORNum", sql.Decimal(10, 0), dorNum)
+      .input("Planilla", sql.Decimal(10, 0), planillaNumber)
       .query(`
-        UPDATE DESORIGEN SET DorEstado=1
+        UPDATE DESORIGEN SET DorEstado=1,DORNumf=@Planilla
         WHERE EmpCod=@EmpCod AND TempCod=@TempCod AND DorTipPlani=@DorTipPlani AND DORNum=@DORNum AND DorEstado=0;
       `);
     await transaction.commit();
-    return { dorNum, status: 1, statusLabel: statusLabel(1) };
+    return { dorNum, planillaNumber, status: 1, statusLabel: statusLabel(1) };
   } catch (error) {
     if (!transaction._aborted) await transaction.rollback().catch(() => undefined);
     throw error instanceof DespachosSAGError ? error : new DespachosSAGError(500, "DESPACHO_FINALIZE_ERROR", error.message);
@@ -1509,6 +1551,7 @@ module.exports = {
   listAvailableDespachoFolios,
   addFolioToDespacho,
   removeFolioFromDespacho,
+  previewPlanillaSAG,
   finalizarDespacho,
   anularDespacho,
 };

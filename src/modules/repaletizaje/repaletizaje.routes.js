@@ -18,6 +18,7 @@ router.use(authContext, requirePermission(service.permission));
 
 router.get('/', run(async (req, res) => res.json(await service.listRepaletizajes(req.context.empCod, req.query))));
 router.get('/form-data', run(async (req, res) => res.json(await service.editorData(req.context.empCod))));
+router.get('/authorized-by', run(async (req, res) => res.json(await service.searchAuthorizedBy(req.context.empCod, req.query))));
 router.get('/source/:folio', run(async (req, res) => res.json(await service.getSourceFolio(req.context.empCod, req.params.folio))));
 router.get('/new-folio-check/:folio', run(async (req, res) => res.json(await service.checkNewFolio(req.context.empCod, req.params.folio))));
 router.get('/source-lower/:folio', run(async (req, res) => res.json(await service.getLowerSourceFolio(req.context.empCod, req.context.login, req.params.folio, req.query.repNum))));

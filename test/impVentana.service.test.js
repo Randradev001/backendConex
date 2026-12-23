@@ -32,6 +32,16 @@ test('construye la etiqueta con el último peso del detalle y calibres sin ceros
   assert.match(buildLabelZpl({ ...label, zpl: undefined }), /\^PQ2,0,1,Y/);
 });
 
+test('usa el total vigente del folio repaletizado al reimprimir la ventana', () => {
+  const label = labelData(
+    { folio: '1202601605', speciesName: 'CEREZA', currentBoxes: 392 },
+    [{ varietyName: 'LAPINS', caliber: 'XL', boxes: 12, envPesoSag: 5 }, { varietyName: 'LAPINS', caliber: 'L', boxes: 376, envPesoSag: 5 }],
+    new Map([[2, [132, 76]]])
+  );
+  assert.equal(label.boxes, 392);
+  assert.match(label.zpl || buildLabelZpl(label), /\^FD392\^FS/);
+});
+
 test('quita solo ceros iniciales del calibre y reduce su fuente cuando el texto es largo', () => {
   const parameters = new Map([[1, [104, 211]]]);
   const label = labelData(

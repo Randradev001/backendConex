@@ -143,7 +143,7 @@
 "Procedure","BusIDDesOT","Packing_List","Packing_List","","","","DISCOVERED",""
 "Procedure","BusIDDespa","Packing_List","Packing_List","","","","DISCOVERED",""
 "Procedure","CamClave","Seguridad","Seguridad","","","","DISCOVERED",""
-"Procedure","CamEstDespa","Despachos","Despachos","","","","DISCOVERED",""
+"Procedure","CamEstDespa","Despachos","Despachos","Finaliza despacho SAG y asigna DORNumf con PTraeCor DESPAORI","NODE_QUERY_SERVICE","/backendDocker/despachos-sag/despachos/:dorNum/finalizar","IMPLEMENTED","Graba=0 consulta al abrir sin incrementar; Graba=1 incrementa y actualiza al confirmar en una transacción. Si cambió el folio esperado se revierte. Edición hasta DorEstado=5."
 "Procedure","CamEstDespaUS","USDA","USDA","Cambia el estado y asigna el correlativo de una planilla USDA","NODE_QUERY_SERVICE","/backendDocker/despachos-us/despachos/:dorNum/finalizar","IMPLEMENTED","Reproduce el XPZ: usa DFUMIOR para tipo 2, DMUESOR para tipo 3, guarda DORNumf y cambia DorEstado a 1 dentro de una transaccion serializable."
 "Procedure","CamEstGuia","Guias_Despacho","Guias_Despacho","","","","DISCOVERED",""
 "Procedure","CamEstProc","Orden_Proceso","Orden_Proceso","Cambia exclusivamente el estado de una orden de proceso","NODE_USE_CASE","/ordenes-proceso/cambio-estado","IMPLEMENTED","Programa 110/2/3; consulta por N° en temporada activa y actualiza solo ORDPROC.OrdpEstado dentro de una transacción serializable. Corregido ProgTipo=1 en CONEX local; menú verificado para MANDRADE/AANDRADE/DANNY en empresa 1 el 2026-11-24."
