@@ -306,15 +306,21 @@ const catalogos = {
     requiresEmpCod: true,
     rutFields: { number: 'ConsRut', verifier: 'ConsDV' },
     primaryKey: ['EmpCod', 'ConsCod'],
-    columns: ['EmpCod', 'ConsCod', 'ConsRut', 'ConsDV', 'ConsNom'],
+    columns: ['EmpCod', 'ConsCod', 'ConsRut', 'ConsDV', 'ConsNom', 'ConsRazonSocial', 'ConsDireccionCompleta', 'ConsDireccion', 'ConsComuna', 'ConsGiro', 'ConsPaisRecep'],
     orderBy: ['ConsCod'],
-    searchColumns: ['ConsCod', 'ConsRut', 'ConsDV', 'ConsNom'],
+    searchColumns: ['ConsCod', 'ConsRut', 'ConsDV', 'ConsNom', 'ConsRazonSocial', 'ConsDireccion'],
     fields: {
       EmpCod: { type: 'int', required: true, min: 1 },
       ConsCod: { type: 'int', required: true, min: 1, max: 999 },
       ConsRut: { type: 'int', max: 999999999 },
       ConsDV: { type: 'text', length: 1, uppercase: true },
-      ConsNom: { type: 'text', length: 30, required: true }
+      ConsNom: { type: 'text', length: 30, required: true },
+      ConsRazonSocial: { type: 'text', length: 100, unicode: true },
+      ConsDireccionCompleta: { type: 'text', length: 500, unicode: true },
+      ConsDireccion: { type: 'text', length: 70, unicode: true },
+      ConsComuna: { type: 'text', length: 20, unicode: true },
+      ConsGiro: { type: 'text', length: 40, unicode: true },
+      ConsPaisRecep: { type: 'int', min: 1, max: 999 }
     },
     deleteDependencies: [
       { table: 'DESORIGEN', fields: ['EmpCod', 'ConsCod'] },
@@ -1179,6 +1185,7 @@ const getSqlType = (field) => {
   if (field.type === 'int') return sql.Int;
   if (field.type === 'date') return sql.Date;
   if (field.type === 'decimal') return sql.Decimal(field.precision || 18, field.scale ?? 4);
+  if (field.unicode) return sql.NVarChar(field.length || 255);
   return sql.VarChar(field.length || 255);
 };
 

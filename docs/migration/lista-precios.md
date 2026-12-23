@@ -1,5 +1,17 @@
 # Lista de Precios
 
+## Lista por consignatario
+
+El listado principal en `/facturacion/lista-precios` toma los consignatarios de `CONSIG` para la empresa autenticada. Para cada uno cuenta los calibres por especie con y sin precio a la fecha consultada. Con un envase filtrado, la cobertura corresponde a ese envase. Con todos los envases, un calibre cuenta como valorizado cuando tiene al menos un envase con precio vigente en la moneda seleccionada.
+
+Al abrir un consignatario, la grilla del diálogo muestra cada combinación de especie, calibre y envase. El usuario escribe el valor unitario en la fila. Los precios nuevos usan las fechas indicadas y las ediciones conservan la vigencia existente.
+
+**Carga masiva Excel** descarga un `.xlsx` con las hojas `Precios` y `Ejemplos`, con dos filas ilustrativas en la segunda. La importación lee `Precios`, valida catálogos, precio y vigencia por fila y aplica el lote en una transacción. Una misma presentación y vigencia actualiza el precio. Un solapamiento de vigencias distintas impide guardar el lote. Se admiten hasta 1.000 filas y 2 MB por planilla.
+
+**Precio masivo** muestra cuántas presentaciones y consignatarios coinciden con los filtros activos, incluidas todas las páginas. Aplica el mismo monto y moneda a los precios existentes y a las presentaciones sin precio. Las vigencias existentes se conservan. Las fechas del diálogo se aplican a los precios nuevos. Comparte las validaciones y el guardado transaccional de la carga Excel.
+
+`database/20261221_lista_precios_consignatarios.sql` crea `LISTPRECIOSCONSIG`. Su clave usa `EmpCod + ConsCod + Especod + Calibre + EnvCod + MonCod + LSPFecD + LSPFecH`. APERP consulta esa tabla para la valorización de exportación y guarda el consignatario aplicado en la trazabilidad. La lista histórica por cliente continúa disponible desde el encabezado. Los precios históricos permanecen asociados a sus clientes originales.
+
 ## Alcance
 
 El WorkPanel GX8 `Lprecio` lista y mantiene la Transaction `ListPrecios`,
@@ -20,14 +32,18 @@ cuatro decimales, por lo que su máximo validado es `999999999.9999`.
 
 ## Comportamiento de la primera etapa
 
-- El rango inicial conserva los últimos 30 días del WorkPanel GX8.
+- El rango inicial conserva los últimos 30 días del WorkPanel GX8. El rango y
+  la vigencia de los indicadores toman la fecha de `America/Santiago`.
 - Las fechas se aplican por solapamiento de vigencia: un precio se incluye
   cuando `LSPFecH >= Desde` y `LSPFecD <= Hasta`.
 - Cada extremo puede limpiarse para formar un intervalo abierto.
 - Cliente, especie, envase, moneda y búsqueda general se aplican en backend.
 - Indicadores, grilla, diálogos de indicadores y exportaciones usan el mismo
   conjunto filtrado. Los indicadores muestran total, vigentes hoy, vigentes
-  que vencen dentro de 30 días y vencidos.
+  que vencen dentro de 30 días, vencidos y anulados. El total paginado cuenta
+  todos los registros que cumplen el estado seleccionado.
+- El precio unitario se identifica con `US$` para dólar (`MonCod=1`) y con `$`
+  para peso chileno (`MonCod=0`).
 - La pantalla no usa ni muestra temporada porque `LISTPRECIOS` no tiene
   `TempCod`.
 - `CliCod=0` se presenta como `General`.
@@ -76,3 +92,21 @@ nuevas.
   precio, estado y usuario de anulación, y eliminó exclusivamente ese registro
   de prueba al finalizar.
 - El lint dirigido del frontend terminó sin errores.
+
+## Evidencia local 2026-12-18
+
+- La consulta abierta encontró 21 precios históricos vencidos. Con páginas de
+  cinco filas filtradas por estado, el total se mantuvo en 21.
+- Se cargaron ocho precios de prueba de US$ 2,50 para la empresa 1, el cliente
+  115, cerezas y envase 3. Su vigencia es el 18/12/2026 y quedaron registrados
+  con `TEST4955` en la copia local.
+- La prefactura de exportación de la guía 4955 en APERP local valorizó 7.680
+  cajas en US$ 19.200 y $19.445.760 CLP. Al preparar juntas las guías 4955,
+  4954 y 4951, APERP consolidó 23.040 cajas en ocho líneas con un total de
+  US$ 57.600 y $58.337.280 CLP. Ambas consultas usaron un dólar de $1.012,70
+  CLP del 18/12/2026. Las tres guías quedaron disponibles en Por facturar.
+
+## Precios de ejemplo locales del 21/12/2026 al 31/12/2026
+
+- Se cargaron 27 precios de US$ 2,50 por caja en `CONEX.dbo.LISTPRECIOS`, empresa 1, con el usuario de auditoría `TESTPREFA`. La carga cubre los clientes 89, 115 y 116 y conserva los 29 precios anteriores.
+- La valorización real de APERP local confirmó 18 guías de exportación pendientes. Para los calibres históricos se usó el código registrado en cada guía, pues es el que compara APERP en la búsqueda de precios.

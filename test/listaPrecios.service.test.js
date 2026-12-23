@@ -19,6 +19,13 @@ test('lista de precios admite intervalos abiertos', () => {
   assert.equal(noDates.to, null);
 });
 
+test('lista de precios usa el día calendario de Chile para consultar su vigencia', () => {
+  const filters = listFilters({}, new Date('2026-12-19T01:00:00Z'));
+  assert.equal(filters.today, '2026-12-18');
+  assert.equal(filters.to, '2026-12-18');
+  assert.equal(filters.from, '2026-11-18');
+});
+
 test('lista de precios rechaza un rango invertido', () => {
   assert.throws(
     () => listFilters({ from: '2026-10-23', to: '2026-10-22' }),
@@ -74,4 +81,5 @@ test('transacción de precios exige precio positivo y vigencia válida', () => {
   const base = { clientCode: 0, speciesCode: 1, caliber: '00JL', packageCode: 2, validFrom: '2026-11-01', validTo: '2026-11-30', currencyCode: 1, appliesToAll: false };
   assert.throws(() => parseRecord({ ...base, price: 0 }), ListaPreciosError);
   assert.throws(() => parseRecord({ ...base, price: 10, validTo: '2026-10-31' }), ListaPreciosError);
+  assert.throws(() => parseRecord({ ...base, price: 10, validTo: '2027-02-30' }), ListaPreciosError);
 });

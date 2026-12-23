@@ -177,19 +177,30 @@ La migración aditiva es `database/20261104_acceso_aperp_facturacion.sql`.
 
 ## Lista de Precios (2026-10-22)
 
+La pantalla principal ahora lista consignatarios y cuenta calibres con y sin precio vigente por empresa, especie, envase, moneda y fecha. El detalle permite editar precios directamente en la grilla. **Carga masiva Excel** ofrece una plantilla `.xlsx` con dos ejemplos y **Precio masivo** aplica un mismo valor a las presentaciones que coinciden con los filtros. Ambas operaciones validan catálogos y vigencias y guardan en una transacción. La exportación en APERP utiliza `LISTPRECIOSCONSIG`. La lista histórica por cliente sigue disponible en el mismo módulo. [Contrato y migración](lista-precios.md#lista-por-consignatario)
+
 La primera etapa del WorkPanel GX8 `Lprecio` está disponible en
 `/facturacion/lista-precios` y `/backendDocker/lista-precios`, protegida por
 `100/9/10`. Consulta `LISTPRECIOS` exclusivamente para la empresa de sesión y
 presenta cliente, especie, calibre, envase, vigencia, moneda, precio e indicador
 Todos. El rango inicial es de 30 días y usa solapamiento de vigencias; admite
 intervalos abiertos. Indicadores, filtros, búsqueda, paginación y exportaciones
-generales trabajan sobre el mismo conjunto del backend. La pantalla no muestra
+generales trabajan sobre el mismo conjunto del backend. Desde el 18/12/2026
+la vigencia usa la fecha de Chile, la paginación cuenta todo el estado filtrado
+y el precio unitario distingue dólar (`US$`) de peso (`$`). La pantalla no muestra
 temporada. Agregar, Visualizar y Modificar reutilizan un formulario en diálogo;
 la modificación bloquea la clave GX8. Anular reemplaza al borrado físico,
 conserva la fila y registra usuario y fecha. El backend valida catálogos,
 vigencia, precio positivo y duplicados, y protege Crea 1, Modifica 2 y Anula 3.
 La estructura incompleta de los instaladores iniciales se corrigió y la
 migración aditiva fue aplicada sobre `CONEX`. Evidencia: [lista-precios.md](lista-precios.md).
+
+Los maestros `MaeForPag`, `MaeClauVenta`, `MaeModVenta` y `MaeViaTran`
+alimentan el DTE 110 del formulario de APERP. Para restauraciones locales,
+el [script de catálogos de exportación](../../database/20261218_catalogos_exportacion_local.sql)
+incorpora códigos faltantes de los Anexos 51 de Aduanas y conserva los registros
+existentes. Se verificaron 38 formas de pago, 9 cláusulas, 5 modalidades y
+9 vías de transporte en `CONEX` local.
 
 ## Packing List (2026-10-20)
 
@@ -1048,6 +1059,8 @@ sin programa propio. La autorizacion por accion crear/modificar/eliminar sigue
 fuera de esta etapa.
 
 ## Maestros implementados
+
+El maestro de consignatarios mantiene los datos de facturación que precarga APERP. Se aplicaron las columnas y la carga de cinco consignatarios en CONEX local. [Maestro de consignatarios](maestros-clientes-agentes-consignatarios.md).
 
 ### Cabeceras visibles
 

@@ -50,3 +50,9 @@ Si existe uso, la API responde `409` y no elimina el registro.
 - No se cambia el nombre de tablas ni atributos físicos.
 - El permiso se evalúa por programa, conforme al modelo actual de roles. No se migran niveles separados de crear/modificar/eliminar.
 - Los registros históricos con código cero pueden listarse, pero las nuevas altas respetan la regla GX8 que exige código mayor que cero.
+
+## Datos de facturación del consignatario
+
+El maestro conserva el nombre histórico de 30 caracteres y permite registrar la razón social del DTE, la dirección completa, la dirección para Púlsar de hasta 70 caracteres, la comuna o localidad, el giro y el código de país de Aduanas. APERP precarga los datos por empresa de origen y código de consignatario.
+
+`database/20261222_consignatarios_datos_facturacion.sql` incorpora las columnas opcionales. `database/20261222_consignees_direcciones_empresa1.sql` carga los datos confirmados para la empresa 1. Actualiza OHENG (32), Guangzhou Yuexiu (69) y Shenzhen Wei Cheng (70), y registra Shenzhen Changhong (71) y Hui Feng (72). La carga valida los códigos y aliases antes de modificar el maestro.

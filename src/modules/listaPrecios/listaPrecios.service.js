@@ -14,15 +14,13 @@ class ListaPreciosError extends Error {
 
 const trim = (value) => String(value ?? '').trim();
 
-const localIsoDate = (date = new Date()) => {
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
-};
+const chileDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago' });
 
 const parseDate = (value, label, { optional = false } = {}) => {
   if (optional && (value === '' || value === null || value === undefined)) return null;
   const normalized = trim(value).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized) || Number.isNaN(Date.parse(`${normalized}T00:00:00`))) {
+  const date = new Date(`${normalized}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== normalized) {
     throw new ListaPreciosError(400, 'VALIDATION_ERROR', `${label} debe ser una fecha válida.`);
   }
   return normalized;
@@ -77,16 +75,16 @@ const parseRecord = (payload = {}) => {
 };
 
 const listFilters = (query = {}, now = new Date()) => {
-  const defaultTo = localIsoDate(now);
-  const defaultFromDate = new Date(now);
-  defaultFromDate.setDate(defaultFromDate.getDate() - 30);
-  const defaultFrom = localIsoDate(defaultFromDate);
+  const today = chileDate.format(now);
+  const defaultFromDate = new Date(`${today}T00:00:00Z`);
+  defaultFromDate.setUTCDate(defaultFromDate.getUTCDate() - 30);
+  const defaultFrom = defaultFromDate.toISOString().slice(0, 10);
   const from = Object.prototype.hasOwnProperty.call(query, 'from') && trim(query.from) === ''
     ? null
     : parseDate(query.from || defaultFrom, 'Fecha desde');
   const to = Object.prototype.hasOwnProperty.call(query, 'to') && trim(query.to) === ''
     ? null
-    : parseDate(query.to || defaultTo, 'Fecha hasta');
+    : parseDate(query.to || today, 'Fecha hasta');
 
   if (from && to && from > to) {
     throw new ListaPreciosError(400, 'VALIDATION_ERROR', 'La fecha desde no puede ser posterior a la fecha hasta.');
@@ -99,6 +97,7 @@ const listFilters = (query = {}, now = new Date()) => {
   return {
     from,
     to,
+    today,
     client: parseInteger(query.client, 'Cliente', { max: 99999 }),
     species: parseInteger(query.species, 'Especie', { max: 999 }),
     packageCode: parseInteger(query.packageCode, 'Envase', { max: 999 }),
@@ -153,10 +152,10 @@ const baseWhere = `
 
 const statusWhere = `
   AND (@Status IN ('','total')
-    OR (@Status='vigente' AND ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,GETDATE()) BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH))
-    OR (@Status='por-vencer' AND ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,GETDATE()) BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH)
-      AND CONVERT(date,p.LSPFecH) <= DATEADD(day,30,CONVERT(date,GETDATE())))
-    OR (@Status='vencido' AND ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,p.LSPFecH) < CONVERT(date,GETDATE()))
+    OR (@Status='vigente' AND ISNULL(p.LSPAnulado,0)=0 AND @Today BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH))
+    OR (@Status='por-vencer' AND ISNULL(p.LSPAnulado,0)=0 AND @Today BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH)
+      AND CONVERT(date,p.LSPFecH) <= DATEADD(day,30,@Today))
+    OR (@Status='vencido' AND ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,p.LSPFecH) < @Today)
     OR (@Status='anulado' AND ISNULL(p.LSPAnulado,0)=1))
 `;
 
@@ -167,6 +166,7 @@ const listListaPrecios = async (empCod, query = {}) => {
     .input('EmpCod', sql.SmallInt, empCod)
     .input('FromDate', sql.Date, filters.from)
     .input('ToDate', sql.Date, filters.to)
+    .input('Today', sql.Date, filters.today)
     .input('Client', sql.Int, filters.client)
     .input('Species', sql.SmallInt, filters.species)
     .input('PackageCode', sql.SmallInt, filters.packageCode)
@@ -190,25 +190,27 @@ const listListaPrecios = async (empCod, query = {}) => {
     ${filters.all ? ';' : 'OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;'}
 
     SELECT COUNT_BIG(1) total,
-      SUM(CASE WHEN ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,GETDATE()) BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH) THEN 1 ELSE 0 END) currentCount,
-      SUM(CASE WHEN ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,GETDATE()) BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH)
-        AND CONVERT(date,p.LSPFecH) <= DATEADD(day,30,CONVERT(date,GETDATE())) THEN 1 ELSE 0 END) expiringCount,
-      SUM(CASE WHEN ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,p.LSPFecH) < CONVERT(date,GETDATE()) THEN 1 ELSE 0 END) expiredCount,
+      SUM(CASE WHEN ISNULL(p.LSPAnulado,0)=0 AND @Today BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH) THEN 1 ELSE 0 END) currentCount,
+      SUM(CASE WHEN ISNULL(p.LSPAnulado,0)=0 AND @Today BETWEEN CONVERT(date,p.LSPFecD) AND CONVERT(date,p.LSPFecH)
+        AND CONVERT(date,p.LSPFecH) <= DATEADD(day,30,@Today) THEN 1 ELSE 0 END) expiringCount,
+      SUM(CASE WHEN ISNULL(p.LSPAnulado,0)=0 AND CONVERT(date,p.LSPFecH) < @Today THEN 1 ELSE 0 END) expiredCount,
       SUM(CASE WHEN ISNULL(p.LSPAnulado,0)=1 THEN 1 ELSE 0 END) annulledCount
     ${baseFrom} ${baseWhere};
   `);
 
   const summary = result.recordsets[1]?.[0] || {};
+  const metrics = {
+    total: Number(summary.total || 0),
+    current: Number(summary.currentCount || 0),
+    expiring: Number(summary.expiringCount || 0),
+    expired: Number(summary.expiredCount || 0),
+    annulled: Number(summary.annulledCount || 0)
+  };
+  const totalForStatus = { vigente: metrics.current, 'por-vencer': metrics.expiring, vencido: metrics.expired, anulado: metrics.annulled };
   return {
     rows: (result.recordsets[0] || []).map(mapRow),
-    total: filters.status ? (result.recordsets[0] || []).length : Number(summary.total || 0),
-    metrics: {
-      total: Number(summary.total || 0),
-      current: Number(summary.currentCount || 0),
-      expiring: Number(summary.expiringCount || 0),
-      expired: Number(summary.expiredCount || 0),
-      annulled: Number(summary.annulledCount || 0)
-    },
+    total: totalForStatus[filters.status] ?? metrics.total,
+    metrics,
     page: filters.page,
     pageSize: filters.pageSize
   };
@@ -313,6 +315,9 @@ module.exports = {
   permission,
   ACTIONS,
   listFilters,
+  parseDate,
+  parseInteger,
+  parsePrice,
   parseKey,
   parseRecord,
   listListaPrecios,
